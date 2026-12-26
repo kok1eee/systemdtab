@@ -151,7 +151,7 @@ fn setup(opts: SetupOptions) -> Result<()> {
 
     println!("\nsystemd-oomd is enabled and monitoring app.slice. Verify with: sudo oomctl");
     println!(
-        "If you have older manual oomd drop-ins (e.g. 10-amu.conf, or a root-slice\n\
+        "If you have older manual oomd drop-ins (e.g. 10-legacy.conf, or a root-slice\n\
          swap-kill at /etc/systemd/system/-.slice.d/10-oomd.conf), remove them — the\n\
          root-slice swap-kill in particular can collaterally kill interactive sessions."
     );

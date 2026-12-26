@@ -6,6 +6,29 @@ use anyhow::{bail, Context, Result};
 
 use crate::{config, systemctl};
 
+/// Write a file privately (0600), creating it with 0600 before writing any content.
+pub fn write_private_file(path: &str, content: &str) -> Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+
+    if let Some(parent) = Path::new(path).parent() {
+        fs::create_dir_all(parent)
+            .with_context(|| format!("Failed to create {}", parent.display()))?;
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(path)
+        .with_context(|| format!("Failed to open {}", path))?;
+    file.write_all(content.as_bytes())
+        .with_context(|| format!("Failed to write {}", path))?;
+    fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+        .with_context(|| format!("Failed to chmod {}", path))?;
+    Ok(())
+}
+
 pub fn run(slack_webhook: Option<&str>, slack_mention: Option<&str>) -> Result<()> {
     // 1. Enable linger for the current user
     let user = std::env::var("USER").context("Could not determine current user")?;
@@ -37,7 +60,7 @@ pub fn run(slack_webhook: Option<&str>, slack_mention: Option<&str>) -> Result<(
                         #\n\
                         # PATH=/home/ec2-user/.local/share/mise/installs/node/24.4.1/bin:/usr/local/bin:/usr/bin:/bin\n\
                         # PYTHONUNBUFFERED=1\n";
-        fs::write(&env_path, template).with_context(|| format!("Failed to write {}", env_path))?;
+        write_private_file(&env_path, template)?;
         println!("Created: {} (edit to set PATH etc.)", env_path);
     } else {
         println!("Exists: {}", env_path);
@@ -75,14 +98,14 @@ fn setup_notify(webhook: Option<&str>, mention: Option<&str>) -> Result<()> {
         cfg.notify.slack_webhook = Some(webhook.to_string());
     }
     if let Some(mention) = mention {
-        // Accept: user ID (U0700J8MN3W), !here, !channel, !subteam^ID
+        // Accept: user ID (U0123456789), !here, !channel, !subteam^ID
         let valid = mention == "!here"
             || mention == "!channel"
             || mention.starts_with("!subteam^")
             || mention.chars().all(|c| c.is_ascii_alphanumeric());
         if !valid {
             bail!(
-                "Invalid slack-mention '{}': expected user ID (U0700J8MN3W), !here, or !channel",
+                "Invalid slack-mention '{}': expected user ID (U0123456789), !here, or !channel",
                 mention
             );
         }
@@ -100,8 +123,7 @@ fn setup_notify(webhook: Option<&str>, mention: Option<&str>) -> Result<()> {
     // Write notify.env
     let notify_env_path = notify_env_path()?;
     let content = format!("SDTAB_SLACK_WEBHOOK={}\n", webhook);
-    fs::write(&notify_env_path, &content)
-        .with_context(|| format!("Failed to write {}", notify_env_path))?;
+    write_private_file(&notify_env_path, &content)?;
     println!("Created: {}", notify_env_path);
 
     // Build notification message
@@ -126,7 +148,7 @@ fn setup_notify(webhook: Option<&str>, mention: Option<&str>) -> Result<()> {
          ExecStart=/bin/sh -c 'printf \"%%s\" \
          \"$SDTAB_MENTION[sdtab] $SDTAB_UNIT failed on $SDTAB_HOST\" \
          | jq -Rs \"{{text:.}}\" \
-         | curl -s -X POST -H \"Content-Type: application/json\" -d @- \
+         | curl -sS --fail -X POST -H \"Content-Type: application/json\" -d @- \
          \"$SDTAB_SLACK_WEBHOOK\"'\n\
          EnvironmentFile={env_path}\n",
         mention_prefix = mention_prefix,

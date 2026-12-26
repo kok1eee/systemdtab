@@ -50,7 +50,7 @@ enum Commands {
         /// Slack webhook URL for failure notifications
         #[arg(long)]
         slack_webhook: Option<String>,
-        /// Slack user/group ID to mention in notifications (e.g., U0700J8MN3W)
+        /// Slack user/group ID to mention in notifications (e.g., U0123456789)
         #[arg(long)]
         slack_mention: Option<String>,
     },
@@ -111,7 +111,7 @@ enum Commands {
     },
     /// Restart one or more services
     ///
-    /// Supports multiple names and glob patterns (e.g. `hikken-*`).
+    /// Supports multiple names and glob patterns (e.g. `myapp-*`).
     /// Timers cannot be restarted; only daemon services are eligible.
     Restart {
         /// Service names or glob patterns. Omit when using --all.

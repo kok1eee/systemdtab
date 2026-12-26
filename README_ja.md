@@ -184,7 +184,7 @@ Slack webhook を設定すると、ユニット失敗時に通知を受け取れ
 sdtab init --slack-webhook "https://hooks.slack.com/services/T.../B.../xxx"
 
 # ユーザーメンション付き
-sdtab init --slack-webhook "https://hooks.slack.com/services/T.../B.../xxx" --slack-mention "U0700J8MN3W"
+sdtab init --slack-webhook "https://hooks.slack.com/services/T.../B.../xxx" --slack-mention "U0123456789"
 ```
 
 テンプレートユニット `sdtab-notify@.service` が作成され、以降追加されるすべてのユニットに `OnFailure=sdtab-notify@%n.service` が設定されます。タイマーやサービスが失敗すると、systemd が通知ユニットを起動し、`curl` で Slack にメッセージを送信します。

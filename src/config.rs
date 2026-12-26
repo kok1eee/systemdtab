@@ -42,7 +42,7 @@ pub fn save(config: &Config) -> Result<()> {
     let config_dir = init::config_dir()?;
     fs::create_dir_all(&config_dir).with_context(|| format!("Failed to create {}", config_dir))?;
     let content = toml::to_string_pretty(config).context("Failed to serialize config")?;
-    fs::write(&path, &content).with_context(|| format!("Failed to write {}", path))?;
+    init::write_private_file(&path, &content)?;
     Ok(())
 }
 

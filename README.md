@@ -189,7 +189,7 @@ Set up Slack notifications for when any unit fails:
 sdtab init --slack-webhook "https://hooks.slack.com/services/T.../B.../xxx"
 
 # With user mention
-sdtab init --slack-webhook "https://hooks.slack.com/services/T.../B.../xxx" --slack-mention "U0700J8MN3W"
+sdtab init --slack-webhook "https://hooks.slack.com/services/T.../B.../xxx" --slack-mention "U0123456789"
 ```
 
 This creates a template unit `sdtab-notify@.service` and adds `OnFailure=sdtab-notify@%n.service` to all subsequently created units. When a timer or service fails, systemd triggers the notification unit, which sends a message to Slack via `curl`.

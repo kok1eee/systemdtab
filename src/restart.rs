@@ -1,6 +1,6 @@
 //! `sdtab restart` — restart one or more daemon services.
 //!
-//! Accepts literal names, glob patterns (`hikken-*`), or `--all`.
+//! Accepts literal names, glob patterns (`myapp-*`), or `--all`.
 //! Timers are scheduled by systemd and cannot be restarted, so any matched
 //! timer is skipped with a warning. The loop continues past individual
 //! failures so users see the status of every requested service before the
@@ -165,9 +165,9 @@ mod tests {
 
     #[test]
     fn glob_prefix_star() {
-        assert!(glob_match("hikken-*", "hikken-others"));
-        assert!(glob_match("hikken-*", "hikken-"));
-        assert!(!glob_match("hikken-*", "other"));
+        assert!(glob_match("myapp-*", "myapp-others"));
+        assert!(glob_match("myapp-*", "myapp-"));
+        assert!(!glob_match("myapp-*", "other"));
     }
 
     #[test]
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn is_glob_detects_metacharacters() {
-        assert!(is_glob("hikken-*"));
+        assert!(is_glob("myapp-*"));
         assert!(is_glob("f?o"));
         assert!(!is_glob("plain-name"));
     }

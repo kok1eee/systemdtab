@@ -34,6 +34,14 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
         current_map.insert(unit.name.clone(), unit);
     }
 
+    let pending_path = Path::new(&init::config_dir()?).join("pending_apply");
+    let mut pending: HashSet<String> = fs::read_to_string(&pending_path)
+        .unwrap_or_default()
+        .lines()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+
     let mut diff_entries: Vec<DiffEntry> = Vec::new();
     let mut desired_names: HashSet<String> = HashSet::new();
 
@@ -51,7 +59,7 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
         let status = match current_map.get(name) {
             None => DiffStatus::Added,
             Some(current) => {
-                if timer_matches(current, entry) && timer_file_ok {
+                if timer_matches(current, entry) && timer_file_ok && !pending.contains(name) {
                     DiffStatus::Unchanged
                 } else {
                     DiffStatus::Changed
@@ -73,7 +81,7 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
         let status = match current_map.get(name) {
             None => DiffStatus::Added,
             Some(current) => {
-                if service_matches(current, entry) {
+                if service_matches(current, entry) && !pending.contains(name) {
                     DiffStatus::Unchanged
                 } else {
                     DiffStatus::Changed
@@ -156,22 +164,36 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
     }
 
     if added == 0 && changed == 0 && removed == 0 {
+        if pending_path.exists() {
+            let _ = fs::remove_file(&pending_path);
+        }
         println!("Nothing to do. All {} unit(s) are up to date.", unchanged);
         return Ok(());
     }
 
-    // Apply changes: write all files first, then single daemon-reload
+    // Apply changes: write all files first, then single daemon-reload.
+    // Errors are collected so one broken unit does not leave later units unprocessed.
+    // Units that failed are recorded in pending_apply and retried on the next apply.
+    let mut errors: Vec<String> = Vec::new();
     let mut needs_reload = false;
     for entry in &diff_entries {
         match entry.status {
             DiffStatus::Unchanged => {}
             DiffStatus::Changed | DiffStatus::Added => {
-                write_entry(&sdtabfile, &entry.name, &entry.unit_type)?;
-                needs_reload = true;
+                match write_entry(&sdtabfile, &entry.name, &entry.unit_type) {
+                    Ok(()) => needs_reload = true,
+                    Err(e) => {
+                        errors.push(format!("write {}: {}", entry.name, e));
+                        pending.insert(entry.name.clone());
+                    }
+                }
             }
             DiffStatus::Removed => {
                 if prune {
-                    remove::run(&entry.name)?;
+                    if let Err(e) = remove::run(&entry.name) {
+                        errors.push(format!("remove {}: {}", entry.name, e));
+                        pending.insert(entry.name.clone());
+                    }
                 }
             }
         }
@@ -179,9 +201,16 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
 
     // Single daemon-reload, then enable new units and restart changed units
     if needs_reload {
-        systemctl::daemon_reload()?;
+        if let Err(e) = systemctl::daemon_reload() {
+            errors.push(format!("daemon-reload: {}", e));
+            for entry in &diff_entries {
+                if !matches!(entry.status, DiffStatus::Unchanged) {
+                    pending.insert(entry.name.clone());
+                }
+            }
+        }
         for entry in &diff_entries {
-            match entry.status {
+            let result: Result<()> = match entry.status {
                 DiffStatus::Added => {
                     // @manual は timer を作らないので enable/start しない
                     if matches!(entry.unit_type, parse_unit::UnitType::Timer)
@@ -189,20 +218,19 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
                     {
                         continue;
                     }
-                    // New units need enable + start
                     let unit_name = match entry.unit_type {
                         parse_unit::UnitType::Timer => unit::timer_filename(&entry.name),
                         parse_unit::UnitType::Service => unit::service_filename(&entry.name),
                     };
-                    systemctl::enable_and_start(&unit_name)?;
+                    systemctl::enable_and_start(&unit_name)
                 }
                 DiffStatus::Changed => {
                     if matches!(entry.unit_type, parse_unit::UnitType::Timer)
                         && cron::is_manual_schedule(&sdtabfile.timers[&entry.name].schedule)
                     {
+                        // timer file was removed by write_entry; nothing to restart
                         continue;
                     }
-                    // Changed units: selective restart
                     let restart_needed = match entry.unit_type {
                         parse_unit::UnitType::Timer => {
                             current_map.get(&entry.name).is_none_or(|current| {
@@ -220,12 +248,34 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
                             parse_unit::UnitType::Timer => unit::timer_filename(&entry.name),
                             parse_unit::UnitType::Service => unit::service_filename(&entry.name),
                         };
-                        systemctl::restart(&unit_name)?;
+                        systemctl::restart(&unit_name)
+                    } else {
+                        Ok(())
                     }
                 }
-                _ => {}
+                _ => Ok(()),
+            };
+            if let Err(e) = result {
+                errors.push(format!("apply {}: {}", entry.name, e));
+                pending.insert(entry.name.clone());
             }
         }
+    }
+
+    if !errors.is_empty() {
+        let content = pending.iter().cloned().collect::<Vec<_>>().join("\n") + "\n";
+        fs::write(&pending_path, content)
+            .with_context(|| format!("Failed to write {}", pending_path.display()))?;
+        for e in &errors {
+            eprintln!("error: {}", e);
+        }
+        anyhow::bail!(
+            "apply finished with {} error(s); failed units will be retried on the next apply",
+            errors.len()
+        );
+    }
+    if pending_path.exists() {
+        let _ = fs::remove_file(&pending_path);
     }
 
     println!();
@@ -399,6 +449,7 @@ fn service_needs_restart(current: &parse_unit::ParsedUnit, desired: &ServiceEntr
     let desired_restart = desired.restart.as_deref().unwrap_or("always");
     current.command != desired.command
         || current.workdir != desired.workdir
+        || current.env_from != desired.env_from
         || current_restart != desired_restart
         || current.env_file != desired.env_file
         || current.memory_max != desired.memory_max
