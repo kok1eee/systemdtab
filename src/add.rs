@@ -85,6 +85,7 @@ pub fn run_no_sync(opts: AddOptions) -> Result<()> {
 fn run_impl(opts: AddOptions, sync: bool) -> Result<()> {
     warn_cgroups_v2(&opts);
     validate_managed_oom(&opts)?;
+    init::validate_env_from(opts.env_from.as_deref())?;
     let parsed = cron::parse(&opts.schedule)?;
     if parsed.is_service {
         run_service(opts, sync)

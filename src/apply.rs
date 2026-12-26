@@ -340,6 +340,7 @@ fn resolve_on_failure(no_notify: bool) -> Result<Option<String>> {
 }
 
 fn build_timer_config(name: &str, entry: &TimerEntry) -> Result<unit::UnitConfig> {
+    init::validate_env_from(entry.env_from.as_deref())?;
     let parsed = cron::parse(&entry.schedule)?;
     let resolved_command = init::resolve_command(&entry.command)?;
     let description = entry
@@ -391,6 +392,7 @@ fn build_timer_config(name: &str, entry: &TimerEntry) -> Result<unit::UnitConfig
 }
 
 fn build_service_config(name: &str, entry: &ServiceEntry) -> Result<unit::UnitConfig> {
+    init::validate_env_from(entry.env_from.as_deref())?;
     let resolved_command = init::resolve_command(&entry.command)?;
     let description = entry
         .description

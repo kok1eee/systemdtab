@@ -258,12 +258,15 @@ fn global_env_line() -> String {
 /// Build the ExecStart value. When `env_from` is set, wrap the command with
 /// the specified tool's exec sub-command (currently only "ssmm" is supported).
 fn build_exec_start(config: &UnitConfig) -> String {
+    let ssmm_bin = || {
+        init::resolve_command("ssmm")
+            .map(|s| s.split(' ').next().unwrap_or("ssmm").to_string())
+            .unwrap_or_else(|_| "ssmm".to_string())
+    };
     match config.env_from.as_deref() {
-        Some("ssmm") => {
-            let ssmm_bin = init::resolve_command("ssmm")
-                .map(|s| s.split(' ').next().unwrap_or("ssmm").to_string())
-                .unwrap_or_else(|_| "ssmm".to_string());
-            format!("{} exec -- {}", ssmm_bin, config.command)
+        Some("ssmm") => format!("{} exec -- {}", ssmm_bin(), config.command),
+        Some(v) if v.starts_with("ssmm ") => {
+            format!("{}{} -- {}", ssmm_bin(), &v[4..], config.command)
         }
         _ => config.command.clone(),
     }

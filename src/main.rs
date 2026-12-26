@@ -53,6 +53,9 @@ enum Commands {
         /// Slack user/group ID to mention in notifications (e.g., U0123456789)
         #[arg(long)]
         slack_mention: Option<String>,
+        /// Install the optional Claude Code command file (~/.claude/commands/sdtab.md)
+        #[arg(long)]
+        install_skill: bool,
     },
     /// Add a new timer or service, syncing it into Sdtabfile.toml if that workflow is adopted
     ///
@@ -205,7 +208,12 @@ fn run() -> Result<()> {
         Commands::Init {
             slack_webhook,
             slack_mention,
-        } => init::run(slack_webhook.as_deref(), slack_mention.as_deref())?,
+            install_skill,
+        } => init::run(
+            slack_webhook.as_deref(),
+            slack_mention.as_deref(),
+            install_skill,
+        )?,
         Commands::Add(opts) => add::run(opts)?,
         Commands::Draft(opts) => add::run_no_sync(opts)?,
         Commands::List { json, sort } => list::run(json, sort)?,

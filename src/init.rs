@@ -29,7 +29,11 @@ pub fn write_private_file(path: &str, content: &str) -> Result<()> {
     Ok(())
 }
 
-pub fn run(slack_webhook: Option<&str>, slack_mention: Option<&str>) -> Result<()> {
+pub fn run(
+    slack_webhook: Option<&str>,
+    slack_mention: Option<&str>,
+    install_skill: bool,
+) -> Result<()> {
     // 1. Enable linger for the current user
     let user = std::env::var("USER").context("Could not determine current user")?;
     println!("Enabling linger for user '{}'...", user);
@@ -71,8 +75,10 @@ pub fn run(slack_webhook: Option<&str>, slack_mention: Option<&str>) -> Result<(
         setup_notify(slack_webhook, slack_mention)?;
     }
 
-    // 5. Install Claude Code skill file
-    install_claude_skill()?;
+    // 5. Optionally install Claude Code skill file
+    if install_skill {
+        install_claude_skill()?;
+    }
 
     // 6. Reload systemd user daemon
     println!("Reloading systemd user daemon...");
@@ -191,6 +197,16 @@ fn install_claude_skill() -> Result<()> {
         .with_context(|| format!("Failed to write {}", skill_path))?;
 
     println!("Installed: {} (Claude Code skill)", skill_path);
+    Ok(())
+}
+
+/// env_from accepts "ssmm" or "ssmm <args>" (e.g. "ssmm exec --prefix /amu-revo --no-shared --strict").
+pub fn validate_env_from(env_from: Option<&str>) -> Result<()> {
+    if let Some(v) = env_from {
+        if v != "ssmm" && !v.starts_with("ssmm ") {
+            bail!("invalid env_from '{}': expected 'ssmm' or 'ssmm <args>'", v);
+        }
+    }
     Ok(())
 }
 
