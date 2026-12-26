@@ -143,7 +143,7 @@ sdtab apply Sdtabfile.toml
 | `@daily/9:30` | 毎日 9:30 |
 | `@hourly` | 1時間ごと |
 | `@hourly/8-21` | 毎時、8:00-21:00の間に限定 |
-| `@manual` | 手動起動専用（cronでは実質発火しない） |
+| `@manual` | 手動起動専用（timer ユニットを作らず `sdtab run <name>` で実行） |
 | `@reboot` | システム起動時 |
 | `@mon/13` | 毎週月曜 13:00 |
 | `@tue/18` | 毎週火曜 18:00 |

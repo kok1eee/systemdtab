@@ -95,7 +95,12 @@ pub fn scan_all_units() -> Result<Vec<ParsedUnit>> {
             Err(e) => return Err(e.into()),
         };
 
-        let parsed = parse_service_file(&name, &service_content, timer_content.as_deref(), &global_env_path);
+        let parsed = parse_service_file(
+            &name,
+            &service_content,
+            timer_content.as_deref(),
+            &global_env_path,
+        );
         units.push(parsed);
     }
 
@@ -501,10 +506,7 @@ Environment=BAZ=qux
 
     #[test]
     fn shorten_absolute_path_no_args() {
-        assert_eq!(
-            shorten_command("/usr/bin/echo"),
-            "echo"
-        );
+        assert_eq!(shorten_command("/usr/bin/echo"), "echo");
     }
 
     #[test]

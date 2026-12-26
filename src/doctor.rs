@@ -17,7 +17,10 @@ pub fn run() -> Result<()> {
     match check_linger() {
         Ok(true) => ok_line("linger enabled", color),
         Ok(false) => {
-            warn_line("linger not enabled — run `sdtab init` (or `loginctl enable-linger $USER`)", color);
+            warn_line(
+                "linger not enabled — run `sdtab init` (or `loginctl enable-linger $USER`)",
+                color,
+            );
             warnings += 1;
         }
         Err(e) => {
@@ -36,7 +39,10 @@ pub fn run() -> Result<()> {
     }
 
     // 3. systemctl --user responding
-    match Command::new("systemctl").args(["--user", "is-system-running"]).output() {
+    match Command::new("systemctl")
+        .args(["--user", "is-system-running"])
+        .output()
+    {
         Ok(out) => {
             let state = String::from_utf8_lossy(&out.stdout).trim().to_string();
             // degraded is common on user instance; accept anything except a failure to run
@@ -59,7 +65,10 @@ pub fn run() -> Result<()> {
     if Path::new(&cfg_path).exists() {
         ok_line(&format!("config: {}", cfg_path), color);
     } else {
-        info_line(&format!("config: {} (not yet created — defaults in use)", cfg_path), color);
+        info_line(
+            &format!("config: {} (not yet created — defaults in use)", cfg_path),
+            color,
+        );
     }
 
     if let Some(ref _url) = cfg.notify.slack_webhook {
@@ -75,7 +84,10 @@ pub fn run() -> Result<()> {
             warnings += 1;
         }
     } else {
-        info_line("slack webhook: not configured (failure notifications disabled)", color);
+        info_line(
+            "slack webhook: not configured (failure notifications disabled)",
+            color,
+        );
     }
 
     // 5. failed units
@@ -84,12 +96,14 @@ pub fn run() -> Result<()> {
     for u in &units {
         let service_unit = unit::service_filename(&u.name);
         let timer_unit = unit::timer_filename(&u.name);
-        let svc_state =
-            systemctl::show_property(&service_unit, "ActiveState").unwrap_or_default();
-        let timer_state =
-            systemctl::show_property(&timer_unit, "ActiveState").unwrap_or_default();
+        let svc_state = systemctl::show_property(&service_unit, "ActiveState").unwrap_or_default();
+        let timer_state = systemctl::show_property(&timer_unit, "ActiveState").unwrap_or_default();
         if svc_state == "failed" || timer_state == "failed" {
-            let which = if svc_state == "failed" { "service" } else { "timer" };
+            let which = if svc_state == "failed" {
+                "service"
+            } else {
+                "timer"
+            };
             failed.push(format!("{} ({}: failed)", u.name, which));
         }
     }
@@ -97,7 +111,10 @@ pub fn run() -> Result<()> {
     if units.is_empty() {
         info_line("no sdtab-managed units yet", color);
     } else if failed.is_empty() {
-        ok_line(&format!("all {} managed unit(s) healthy", units.len()), color);
+        ok_line(
+            &format!("all {} managed unit(s) healthy", units.len()),
+            color,
+        );
     } else {
         warn_line(&format!("failed units ({}):", failed.len()), color);
         for f in &failed {
@@ -112,7 +129,10 @@ pub fn run() -> Result<()> {
         (0, 0) => println!("{}", green("All checks passed.", color)),
         (0, w) => println!(
             "{}",
-            yellow(&format!("{} warning(s). Investigate with `sdtab logs <name>`.", w), color)
+            yellow(
+                &format!("{} warning(s). Investigate with `sdtab logs <name>`.", w),
+                color
+            )
         ),
         (e, w) => {
             println!(
@@ -160,14 +180,30 @@ fn info_line(msg: &str, color: bool) {
 }
 
 fn green(s: &str, color: bool) -> String {
-    if color { format!("\x1b[32m{}\x1b[0m", s) } else { s.to_string() }
+    if color {
+        format!("\x1b[32m{}\x1b[0m", s)
+    } else {
+        s.to_string()
+    }
 }
 fn yellow(s: &str, color: bool) -> String {
-    if color { format!("\x1b[33m{}\x1b[0m", s) } else { s.to_string() }
+    if color {
+        format!("\x1b[33m{}\x1b[0m", s)
+    } else {
+        s.to_string()
+    }
 }
 fn red(s: &str, color: bool) -> String {
-    if color { format!("\x1b[31m{}\x1b[0m", s) } else { s.to_string() }
+    if color {
+        format!("\x1b[31m{}\x1b[0m", s)
+    } else {
+        s.to_string()
+    }
 }
 fn dim(s: &str, color: bool) -> String {
-    if color { format!("\x1b[2m{}\x1b[0m", s) } else { s.to_string() }
+    if color {
+        format!("\x1b[2m{}\x1b[0m", s)
+    } else {
+        s.to_string()
+    }
 }

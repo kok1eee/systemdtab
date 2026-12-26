@@ -21,12 +21,14 @@ struct DiffEntry {
 }
 
 pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
-    let toml_content = fs::read_to_string(file)
-        .with_context(|| format!("Failed to read {}", file))?;
-    let sdtabfile: Sdtabfile = toml::from_str(&toml_content)
-        .with_context(|| format!("Failed to parse {}", file))?;
+    let toml_content =
+        fs::read_to_string(file).with_context(|| format!("Failed to read {}", file))?;
+    let sdtabfile: Sdtabfile =
+        toml::from_str(&toml_content).with_context(|| format!("Failed to parse {}", file))?;
 
     let current_units = parse_unit::scan_all_units()?;
+    let unit_dir = init::unit_dir()?;
+    let dir_path = Path::new(&unit_dir);
     let mut current_map: BTreeMap<String, &parse_unit::ParsedUnit> = BTreeMap::new();
     for unit in &current_units {
         current_map.insert(unit.name.clone(), unit);
@@ -39,10 +41,17 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
     for (name, entry) in &sdtabfile.timers {
         desired_names.insert(name.clone());
 
+        let manual = cron::is_manual_schedule(&entry.schedule);
+        let timer_file = dir_path.join(unit::timer_filename(name));
+        let timer_file_ok = if manual {
+            !timer_file.exists()
+        } else {
+            timer_file.exists()
+        };
         let status = match current_map.get(name) {
             None => DiffStatus::Added,
             Some(current) => {
-                if timer_matches(current, entry) {
+                if timer_matches(current, entry) && timer_file_ok {
                     DiffStatus::Unchanged
                 } else {
                     DiffStatus::Changed
@@ -174,6 +183,12 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
         for entry in &diff_entries {
             match entry.status {
                 DiffStatus::Added => {
+                    // @manual は timer を作らないので enable/start しない
+                    if matches!(entry.unit_type, parse_unit::UnitType::Timer)
+                        && cron::is_manual_schedule(&sdtabfile.timers[&entry.name].schedule)
+                    {
+                        continue;
+                    }
                     // New units need enable + start
                     let unit_name = match entry.unit_type {
                         parse_unit::UnitType::Timer => unit::timer_filename(&entry.name),
@@ -182,6 +197,11 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
                     systemctl::enable_and_start(&unit_name)?;
                 }
                 DiffStatus::Changed => {
+                    if matches!(entry.unit_type, parse_unit::UnitType::Timer)
+                        && cron::is_manual_schedule(&sdtabfile.timers[&entry.name].schedule)
+                    {
+                        continue;
+                    }
                     // Changed units: selective restart
                     let restart_needed = match entry.unit_type {
                         parse_unit::UnitType::Timer => {
@@ -233,8 +253,17 @@ fn write_entry(sdtabfile: &Sdtabfile, name: &str, unit_type: &parse_unit::UnitTy
                 .with_context(|| format!("Failed to write {}", service_path.display()))?;
 
             let timer_path = dir_path.join(unit::timer_filename(name));
-            fs::write(&timer_path, unit::generate_timer(&unit_config))
-                .with_context(|| format!("Failed to write {}", timer_path.display()))?;
+            if cron::is_manual_schedule(&entry.schedule) {
+                // 旧 @manual（年1発火）timer が残っていれば止めて削除する
+                if timer_path.exists() {
+                    let _ = systemctl::stop_and_disable(&unit::timer_filename(name));
+                    fs::remove_file(&timer_path)
+                        .with_context(|| format!("Failed to remove {}", timer_path.display()))?;
+                }
+            } else {
+                fs::write(&timer_path, unit::generate_timer(&unit_config))
+                    .with_context(|| format!("Failed to write {}", timer_path.display()))?;
+            }
         }
         parse_unit::UnitType::Service => {
             let entry = &sdtabfile.services[name];
@@ -263,16 +292,24 @@ fn resolve_on_failure(no_notify: bool) -> Result<Option<String>> {
 fn build_timer_config(name: &str, entry: &TimerEntry) -> Result<unit::UnitConfig> {
     let parsed = cron::parse(&entry.schedule)?;
     let resolved_command = init::resolve_command(&entry.command)?;
-    let description = entry.description.clone().unwrap_or_else(|| entry.command.clone());
-    let display_schedule = parsed.display.clone().unwrap_or_else(|| entry.schedule.clone());
+    let description = entry
+        .description
+        .clone()
+        .unwrap_or_else(|| entry.command.clone());
+    let display_schedule = parsed
+        .display
+        .clone()
+        .unwrap_or_else(|| entry.schedule.clone());
     let original_command = if resolved_command != entry.command || entry.env_from.is_some() {
         Some(entry.command.clone())
     } else {
         None
     };
     let on_failure = resolve_on_failure(entry.no_notify)?;
-    let (exec_start_pre, original_exec_start_pre) = init::resolve_optional_exec(&entry.exec_start_pre)?;
-    let (exec_stop_post, original_exec_stop_post) = init::resolve_optional_exec(&entry.exec_stop_post)?;
+    let (exec_start_pre, original_exec_start_pre) =
+        init::resolve_optional_exec(&entry.exec_start_pre)?;
+    let (exec_stop_post, original_exec_stop_post) =
+        init::resolve_optional_exec(&entry.exec_stop_post)?;
 
     Ok(unit::UnitConfig {
         name: name.to_string(),
@@ -305,15 +342,20 @@ fn build_timer_config(name: &str, entry: &TimerEntry) -> Result<unit::UnitConfig
 
 fn build_service_config(name: &str, entry: &ServiceEntry) -> Result<unit::UnitConfig> {
     let resolved_command = init::resolve_command(&entry.command)?;
-    let description = entry.description.clone().unwrap_or_else(|| entry.command.clone());
+    let description = entry
+        .description
+        .clone()
+        .unwrap_or_else(|| entry.command.clone());
     let original_command = if resolved_command != entry.command || entry.env_from.is_some() {
         Some(entry.command.clone())
     } else {
         None
     };
     let on_failure = resolve_on_failure(entry.no_notify)?;
-    let (exec_start_pre, original_exec_start_pre) = init::resolve_optional_exec(&entry.exec_start_pre)?;
-    let (exec_stop_post, original_exec_stop_post) = init::resolve_optional_exec(&entry.exec_stop_post)?;
+    let (exec_start_pre, original_exec_start_pre) =
+        init::resolve_optional_exec(&entry.exec_start_pre)?;
+    let (exec_stop_post, original_exec_stop_post) =
+        init::resolve_optional_exec(&entry.exec_stop_post)?;
 
     Ok(unit::UnitConfig {
         name: name.to_string(),
@@ -415,7 +457,6 @@ fn service_matches(current: &parse_unit::ParsedUnit, desired: &ServiceEntry) -> 
         && current.no_notify == desired.no_notify
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,8 +548,16 @@ workdir = "/home/user/app"
     #[test]
     fn test_desc_matches() {
         assert!(sdtabfile::desc_matches("echo hello", "echo hello", &None));
-        assert!(sdtabfile::desc_matches("daily report", "echo hello", &Some("daily report".to_string())));
-        assert!(!sdtabfile::desc_matches("wrong", "echo hello", &Some("daily report".to_string())));
+        assert!(sdtabfile::desc_matches(
+            "daily report",
+            "echo hello",
+            &Some("daily report".to_string())
+        ));
+        assert!(!sdtabfile::desc_matches(
+            "wrong",
+            "echo hello",
+            &Some("daily report".to_string())
+        ));
         assert!(!sdtabfile::desc_matches("different", "echo hello", &None));
     }
 
@@ -761,16 +810,20 @@ workdir = "/home/user/app"
         // timer_entry_from_parsed won't compile until ParsedUnit has it too.
         let parsed = make_full_parsed_timer();
         let entry = timer_entry_from_parsed(&parsed);
-        assert!(timer_matches(&parsed, &entry),
-            "ParsedUnit → TimerEntry conversion should produce a matching entry");
+        assert!(
+            timer_matches(&parsed, &entry),
+            "ParsedUnit → TimerEntry conversion should produce a matching entry"
+        );
     }
 
     #[test]
     fn test_service_field_parity() {
         let parsed = make_full_parsed_service();
         let entry = service_entry_from_parsed(&parsed);
-        assert!(service_matches(&parsed, &entry),
-            "ParsedUnit → ServiceEntry conversion should produce a matching entry");
+        assert!(
+            service_matches(&parsed, &entry),
+            "ParsedUnit → ServiceEntry conversion should produce a matching entry"
+        );
     }
 
     #[test]
@@ -779,27 +832,118 @@ workdir = "/home/user/app"
         let base = timer_entry_from_parsed(&current);
 
         let mutations: Vec<(&str, TimerEntry)> = vec![
-            ("schedule", TimerEntry { schedule: "0 10 * * *".into(), ..base.clone() }),
-            ("command", TimerEntry { command: "./other.sh".into(), ..base.clone() }),
-            ("workdir", TimerEntry { workdir: "/other".into(), ..base.clone() }),
-            ("description", TimerEntry { description: Some("changed".into()), ..base.clone() }),
-            ("env_file", TimerEntry { env_file: Some("/other.env".into()), ..base.clone() }),
-            ("memory_max", TimerEntry { memory_max: Some("1G".into()), ..base.clone() }),
-            ("cpu_quota", TimerEntry { cpu_quota: Some("100%".into()), ..base.clone() }),
-            ("io_weight", TimerEntry { io_weight: Some("50".into()), ..base.clone() }),
-            ("timeout_stop", TimerEntry { timeout_stop: Some("60s".into()), ..base.clone() }),
-            ("exec_start_pre", TimerEntry { exec_start_pre: Some("/bin/echo".into()), ..base.clone() }),
-            ("exec_stop_post", TimerEntry { exec_stop_post: Some("/bin/echo".into()), ..base.clone() }),
-            ("log_level_max", TimerEntry { log_level_max: Some("err".into()), ..base.clone() }),
-            ("random_delay", TimerEntry { random_delay: Some("10m".into()), ..base.clone() }),
-            ("env", TimerEntry { env: vec!["BAR=baz".into()], ..base.clone() }),
-            ("no_notify", TimerEntry { no_notify: false, ..base.clone() }),
+            (
+                "schedule",
+                TimerEntry {
+                    schedule: "0 10 * * *".into(),
+                    ..base.clone()
+                },
+            ),
+            (
+                "command",
+                TimerEntry {
+                    command: "./other.sh".into(),
+                    ..base.clone()
+                },
+            ),
+            (
+                "workdir",
+                TimerEntry {
+                    workdir: "/other".into(),
+                    ..base.clone()
+                },
+            ),
+            (
+                "description",
+                TimerEntry {
+                    description: Some("changed".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "env_file",
+                TimerEntry {
+                    env_file: Some("/other.env".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "memory_max",
+                TimerEntry {
+                    memory_max: Some("1G".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "cpu_quota",
+                TimerEntry {
+                    cpu_quota: Some("100%".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "io_weight",
+                TimerEntry {
+                    io_weight: Some("50".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "timeout_stop",
+                TimerEntry {
+                    timeout_stop: Some("60s".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "exec_start_pre",
+                TimerEntry {
+                    exec_start_pre: Some("/bin/echo".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "exec_stop_post",
+                TimerEntry {
+                    exec_stop_post: Some("/bin/echo".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "log_level_max",
+                TimerEntry {
+                    log_level_max: Some("err".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "random_delay",
+                TimerEntry {
+                    random_delay: Some("10m".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "env",
+                TimerEntry {
+                    env: vec!["BAR=baz".into()],
+                    ..base.clone()
+                },
+            ),
+            (
+                "no_notify",
+                TimerEntry {
+                    no_notify: false,
+                    ..base.clone()
+                },
+            ),
         ];
 
         for (field, mutated) in &mutations {
             assert!(
                 !timer_matches(&current, mutated),
-                "timer_matches should detect change in '{}'", field
+                "timer_matches should detect change in '{}'",
+                field
             );
         }
     }
@@ -810,26 +954,111 @@ workdir = "/home/user/app"
         let base = service_entry_from_parsed(&current);
 
         let mutations: Vec<(&str, ServiceEntry)> = vec![
-            ("command", ServiceEntry { command: "./other.sh".into(), ..base.clone() }),
-            ("workdir", ServiceEntry { workdir: "/other".into(), ..base.clone() }),
-            ("description", ServiceEntry { description: Some("changed".into()), ..base.clone() }),
-            ("restart", ServiceEntry { restart: Some("always".into()), ..base.clone() }),
-            ("env_file", ServiceEntry { env_file: Some("/other.env".into()), ..base.clone() }),
-            ("memory_max", ServiceEntry { memory_max: Some("1G".into()), ..base.clone() }),
-            ("cpu_quota", ServiceEntry { cpu_quota: Some("100%".into()), ..base.clone() }),
-            ("io_weight", ServiceEntry { io_weight: Some("50".into()), ..base.clone() }),
-            ("timeout_stop", ServiceEntry { timeout_stop: Some("60s".into()), ..base.clone() }),
-            ("exec_start_pre", ServiceEntry { exec_start_pre: Some("/bin/echo".into()), ..base.clone() }),
-            ("exec_stop_post", ServiceEntry { exec_stop_post: Some("/bin/echo".into()), ..base.clone() }),
-            ("log_level_max", ServiceEntry { log_level_max: Some("err".into()), ..base.clone() }),
-            ("env", ServiceEntry { env: vec!["BAR=baz".into()], ..base.clone() }),
-            ("no_notify", ServiceEntry { no_notify: false, ..base.clone() }),
+            (
+                "command",
+                ServiceEntry {
+                    command: "./other.sh".into(),
+                    ..base.clone()
+                },
+            ),
+            (
+                "workdir",
+                ServiceEntry {
+                    workdir: "/other".into(),
+                    ..base.clone()
+                },
+            ),
+            (
+                "description",
+                ServiceEntry {
+                    description: Some("changed".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "restart",
+                ServiceEntry {
+                    restart: Some("always".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "env_file",
+                ServiceEntry {
+                    env_file: Some("/other.env".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "memory_max",
+                ServiceEntry {
+                    memory_max: Some("1G".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "cpu_quota",
+                ServiceEntry {
+                    cpu_quota: Some("100%".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "io_weight",
+                ServiceEntry {
+                    io_weight: Some("50".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "timeout_stop",
+                ServiceEntry {
+                    timeout_stop: Some("60s".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "exec_start_pre",
+                ServiceEntry {
+                    exec_start_pre: Some("/bin/echo".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "exec_stop_post",
+                ServiceEntry {
+                    exec_stop_post: Some("/bin/echo".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "log_level_max",
+                ServiceEntry {
+                    log_level_max: Some("err".into()),
+                    ..base.clone()
+                },
+            ),
+            (
+                "env",
+                ServiceEntry {
+                    env: vec!["BAR=baz".into()],
+                    ..base.clone()
+                },
+            ),
+            (
+                "no_notify",
+                ServiceEntry {
+                    no_notify: false,
+                    ..base.clone()
+                },
+            ),
         ];
 
         for (field, mutated) in &mutations {
             assert!(
                 !service_matches(&current, mutated),
-                "service_matches should detect change in '{}'", field
+                "service_matches should detect change in '{}'",
+                field
             );
         }
     }
@@ -907,7 +1136,10 @@ workdir = "/home/user/app"
         let global_env = init::global_env_path().unwrap_or_default();
 
         let parsed = parse_unit::parse_service_file(
-            "roundtrip", &service_str, Some(&timer_str), &global_env,
+            "roundtrip",
+            &service_str,
+            Some(&timer_str),
+            &global_env,
         );
 
         // original_command is set, so parsed.command should be the original
@@ -920,8 +1152,14 @@ workdir = "/home/user/app"
         assert_eq!(parsed.cpu_quota, config.cpu_quota, "cpu_quota");
         assert_eq!(parsed.io_weight, config.io_weight, "io_weight");
         assert_eq!(parsed.timeout_stop, config.timeout_stop, "timeout_stop");
-        assert_eq!(parsed.exec_start_pre, config.exec_start_pre, "exec_start_pre");
-        assert_eq!(parsed.exec_stop_post, config.exec_stop_post, "exec_stop_post");
+        assert_eq!(
+            parsed.exec_start_pre, config.exec_start_pre,
+            "exec_start_pre"
+        );
+        assert_eq!(
+            parsed.exec_stop_post, config.exec_stop_post,
+            "exec_stop_post"
+        );
         assert_eq!(parsed.log_level_max, config.log_level_max, "log_level_max");
         assert_eq!(parsed.random_delay, config.random_delay, "random_delay");
         assert_eq!(parsed.env, config.env, "env");
@@ -942,7 +1180,10 @@ workdir = "/home/user/app"
         let timer_str = unit::generate_timer(&config);
         let global_env = init::global_env_path().unwrap_or_default();
         let parsed = parse_unit::parse_service_file(
-            "roundtrip", &service_str, Some(&timer_str), &global_env,
+            "roundtrip",
+            &service_str,
+            Some(&timer_str),
+            &global_env,
         );
 
         // parsed.exec_start_pre must recover the raw value ("ssmm exec --
@@ -957,21 +1198,31 @@ workdir = "/home/user/app"
         let service_str = unit::generate_daemon_service(&config);
         let global_env = init::global_env_path().unwrap_or_default();
 
-        let parsed = parse_unit::parse_service_file(
-            "roundtrip", &service_str, None, &global_env,
-        );
+        let parsed = parse_unit::parse_service_file("roundtrip", &service_str, None, &global_env);
 
-        assert_eq!(parsed.command, "node index.js", "command (via sdtab:command)");
+        assert_eq!(
+            parsed.command, "node index.js",
+            "command (via sdtab:command)"
+        );
         assert_eq!(parsed.workdir, config.workdir, "workdir");
         assert_eq!(parsed.description, config.description, "description");
-        assert_eq!(parsed.restart_policy, config.restart_policy, "restart_policy");
+        assert_eq!(
+            parsed.restart_policy, config.restart_policy,
+            "restart_policy"
+        );
         assert_eq!(parsed.env_file, config.env_file, "env_file");
         assert_eq!(parsed.memory_max, config.memory_max, "memory_max");
         assert_eq!(parsed.cpu_quota, config.cpu_quota, "cpu_quota");
         assert_eq!(parsed.io_weight, config.io_weight, "io_weight");
         assert_eq!(parsed.timeout_stop, config.timeout_stop, "timeout_stop");
-        assert_eq!(parsed.exec_start_pre, config.exec_start_pre, "exec_start_pre");
-        assert_eq!(parsed.exec_stop_post, config.exec_stop_post, "exec_stop_post");
+        assert_eq!(
+            parsed.exec_start_pre, config.exec_start_pre,
+            "exec_start_pre"
+        );
+        assert_eq!(
+            parsed.exec_stop_post, config.exec_stop_post,
+            "exec_stop_post"
+        );
         assert_eq!(parsed.log_level_max, config.log_level_max, "log_level_max");
         assert_eq!(parsed.env, config.env, "env");
         assert_eq!(parsed.no_notify, config.no_notify, "no_notify");

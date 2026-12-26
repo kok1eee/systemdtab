@@ -131,10 +131,7 @@ pub fn generate_service(config: &UnitConfig) -> String {
 }
 
 pub fn generate_daemon_service(config: &UnitConfig) -> String {
-    let restart = config
-        .restart_policy
-        .as_deref()
-        .unwrap_or("always");
+    let restart = config.restart_policy.as_deref().unwrap_or("always");
     let restart_meta = format!("# sdtab:restart={}\n", restart);
     let command_meta = match &config.original_command {
         Some(cmd) => format!("# sdtab:command={}\n", cmd),
@@ -324,7 +321,9 @@ pub fn derive_name(command: &str) -> String {
 
     // Find the best candidate: skip common runners, take the first path-like argument
     let candidate = if parts.len() >= 2 {
-        let runners = ["python", "python3", "uv", "node", "bash", "sh", "ruby", "perl"];
+        let runners = [
+            "python", "python3", "uv", "node", "bash", "sh", "ruby", "perl",
+        ];
         let first = parts[0].rsplit('/').next().unwrap_or(parts[0]);
 
         if runners.contains(&first) {

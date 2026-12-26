@@ -20,6 +20,11 @@ pub struct CronSchedule {
     pub display: Option<String>,
 }
 
+/// 手動実行専用（timer を作らない）か
+pub fn is_manual_schedule(expr: &str) -> bool {
+    expr.trim() == "@manual"
+}
+
 pub fn parse(expr: &str) -> Result<CronSchedule> {
     let trimmed = expr.trim();
 
@@ -41,7 +46,10 @@ pub fn parse(expr: &str) -> Result<CronSchedule> {
     // Fall back to standard cron 5-field format
     let fields: Vec<&str> = trimmed.split_whitespace().collect();
     if fields.len() != 5 {
-        bail!("Invalid cron expression: expected 5 fields, got {}", fields.len());
+        bail!(
+            "Invalid cron expression: expected 5 fields, got {}",
+            fields.len()
+        );
     }
 
     let minute = parse_field(fields[0], FieldType::Minute)?;
@@ -104,10 +112,8 @@ fn parse_special(expr: &str) -> Option<CronSchedule> {
             display: Some("@hourly".to_string()),
         }),
         "@manual" => Some(CronSchedule {
-            // 手動起動専用。cronでは実質発火しない（年1回1/1 3:00に固定）。
-            // amu-gas-bridge等からの sdtab run / 手動 systemctl start でのみ
-            // 使われることを想定したユニット向け（旧 "?" 記法の後継）。
-            on_calendar: Some("*-01-01 03:00:00".to_string()),
+            // 手動起動専用。timer ユニットは作らず、sdtab run で service だけ起動する。
+            on_calendar: None,
             on_boot_sec: None,
             is_service: false,
             display: Some("@manual".to_string()),
@@ -136,7 +142,9 @@ fn check_incomplete_syntax(expr: &str) -> Result<()> {
     if is_weekday_keyword(&lower) {
         bail!(
             "Missing time for '{}'. Use: {}/9 or {}/9:30",
-            expr, expr, expr
+            expr,
+            expr,
+            expr
         );
     }
 
@@ -148,7 +156,9 @@ fn check_incomplete_syntax(expr: &str) -> Result<()> {
         // Valid ordinal but missing time
         bail!(
             "Missing time for '{}'. Use: {}/9 or {}/9:30",
-            expr, expr, expr
+            expr,
+            expr,
+            expr
         );
     }
 
@@ -261,7 +271,9 @@ fn parse_extended(expr: &str) -> Result<Option<CronSchedule>> {
         if parts.len() != 3 {
             bail!("Invalid @monthly syntax. Use: @monthly/1/9 or @monthly/15/9:30");
         }
-        let day: u32 = parts[1].parse().map_err(|_| anyhow::anyhow!("Invalid day: {}", parts[1]))?;
+        let day: u32 = parts[1]
+            .parse()
+            .map_err(|_| anyhow::anyhow!("Invalid day: {}", parts[1]))?;
         if !(1..=31).contains(&day) {
             bail!("Day must be between 1 and 31");
         }
@@ -328,7 +340,11 @@ fn parse_hour_range(s: &str) -> Result<(u32, u32)> {
         bail!("Hour must be 0-23");
     }
     if start > end {
-        bail!("Invalid @hourly range: start ({}) must be <= end ({})", start, end);
+        bail!(
+            "Invalid @hourly range: start ({}) must be <= end ({})",
+            start,
+            end
+        );
     }
     Ok((start, end))
 }
@@ -336,8 +352,12 @@ fn parse_hour_range(s: &str) -> Result<(u32, u32)> {
 /// Parse time specification: "9" -> (9, 0), "9:30" -> (9, 30)
 fn parse_time_spec(s: &str) -> Result<(u32, u32)> {
     if let Some((h, m)) = s.split_once(':') {
-        let hour: u32 = h.parse().map_err(|_| anyhow::anyhow!("Invalid hour: {}", h))?;
-        let minute: u32 = m.parse().map_err(|_| anyhow::anyhow!("Invalid minute: {}", m))?;
+        let hour: u32 = h
+            .parse()
+            .map_err(|_| anyhow::anyhow!("Invalid hour: {}", h))?;
+        let minute: u32 = m
+            .parse()
+            .map_err(|_| anyhow::anyhow!("Invalid minute: {}", m))?;
         if hour > 23 {
             bail!("Hour must be 0-23");
         }
@@ -346,7 +366,9 @@ fn parse_time_spec(s: &str) -> Result<(u32, u32)> {
         }
         Ok((hour, minute))
     } else {
-        let hour: u32 = s.parse().map_err(|_| anyhow::anyhow!("Invalid hour: {}", s))?;
+        let hour: u32 = s
+            .parse()
+            .map_err(|_| anyhow::anyhow!("Invalid hour: {}", s))?;
         if hour > 23 {
             bail!("Hour must be 0-23");
         }
@@ -630,8 +652,11 @@ mod tests {
 
     #[test]
     fn special_manual() {
-        assert_eq!(cal("@manual"), "*-01-01 03:00:00");
-        assert_eq!(display("@manual"), "@manual");
+        let result = parse("@manual").unwrap();
+        assert!(result.on_calendar.is_none());
+        assert!(result.on_boot_sec.is_none());
+        assert!(!result.is_service);
+        assert_eq!(result.display.as_deref(), Some("@manual"));
     }
 
     #[test]

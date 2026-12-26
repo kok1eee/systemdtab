@@ -78,7 +78,10 @@ fn resolve_names<'a>(
                 if skipped_timers.is_empty() {
                     bail!("pattern '{}' matched no units.", pattern);
                 } else {
-                    bail!("pattern '{}' matched only timers; nothing to restart.", pattern);
+                    bail!(
+                        "pattern '{}' matched only timers; nothing to restart.",
+                        pattern
+                    );
                 }
             }
             if !skipped_timers.is_empty() {

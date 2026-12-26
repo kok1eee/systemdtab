@@ -37,8 +37,7 @@ pub fn run(slack_webhook: Option<&str>, slack_mention: Option<&str>) -> Result<(
                         #\n\
                         # PATH=/home/ec2-user/.local/share/mise/installs/node/24.4.1/bin:/usr/local/bin:/usr/bin:/bin\n\
                         # PYTHONUNBUFFERED=1\n";
-        fs::write(&env_path, template)
-            .with_context(|| format!("Failed to write {}", env_path))?;
+        fs::write(&env_path, template).with_context(|| format!("Failed to write {}", env_path))?;
         println!("Created: {} (edit to set PATH etc.)", env_path);
     } else {
         println!("Exists: {}", env_path);
@@ -62,7 +61,11 @@ pub fn run(slack_webhook: Option<&str>, slack_mention: Option<&str>) -> Result<(
 
 fn setup_notify(webhook: Option<&str>, mention: Option<&str>) -> Result<()> {
     // Notification template requires jq for safe JSON construction
-    if Command::new("which").arg("jq").output().map_or(true, |o| !o.status.success()) {
+    if Command::new("which")
+        .arg("jq")
+        .output()
+        .map_or(true, |o| !o.status.success())
+    {
         bail!("jq is required for Slack notifications. Install it with your package manager (e.g., sudo apt install jq / sudo yum install jq)");
     }
 
@@ -88,7 +91,10 @@ fn setup_notify(webhook: Option<&str>, mention: Option<&str>) -> Result<()> {
     config::save(&cfg)?;
     println!("Saved: {}", config::config_path()?);
 
-    let webhook = cfg.notify.slack_webhook.as_deref()
+    let webhook = cfg
+        .notify
+        .slack_webhook
+        .as_deref()
         .context("Slack webhook URL is required. Use --slack-webhook to set it.")?;
 
     // Write notify.env
@@ -157,8 +163,7 @@ fn install_claude_skill() -> Result<()> {
         }
     }
 
-    fs::create_dir_all(&skill_dir)
-        .with_context(|| format!("Failed to create {}", skill_dir))?;
+    fs::create_dir_all(&skill_dir).with_context(|| format!("Failed to create {}", skill_dir))?;
 
     fs::write(&skill_path, SKILL_CONTENT)
         .with_context(|| format!("Failed to write {}", skill_path))?;
@@ -242,10 +247,7 @@ pub fn resolve_command(command: &str) -> Result<String> {
     }
 
     // Fallback: try system which
-    if let Ok(output) = Command::new("which")
-        .arg(binary)
-        .output()
-    {
+    if let Ok(output) = Command::new("which").arg(binary).output() {
         if output.status.success() {
             let full_path = String::from_utf8_lossy(&output.stdout).trim().to_string();
             if args.is_empty() {
@@ -273,6 +275,10 @@ pub fn resolve_optional_exec(raw: &Option<String>) -> Result<(Option<String>, Op
         return Ok((None, None));
     };
     let resolved = resolve_command(raw)?;
-    let original = if resolved != *raw { Some(raw.clone()) } else { None };
+    let original = if resolved != *raw {
+        Some(raw.clone())
+    } else {
+        None
+    };
     Ok((Some(resolved), original))
 }

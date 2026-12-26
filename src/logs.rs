@@ -83,13 +83,13 @@ pub fn run(
 
 fn is_failed(name: &str) -> bool {
     let service_unit = unit::service_filename(name);
-    let service_state = systemctl::show_property(&service_unit, "ActiveState")
-        .unwrap_or_else(|_| String::new());
+    let service_state =
+        systemctl::show_property(&service_unit, "ActiveState").unwrap_or_else(|_| String::new());
     if service_state == "failed" {
         return true;
     }
     let timer_unit = unit::timer_filename(name);
-    let timer_state = systemctl::show_property(&timer_unit, "ActiveState")
-        .unwrap_or_else(|_| String::new());
+    let timer_state =
+        systemctl::show_property(&timer_unit, "ActiveState").unwrap_or_else(|_| String::new());
     timer_state == "failed"
 }

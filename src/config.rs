@@ -28,8 +28,8 @@ pub fn load() -> Result<Config> {
     let path = config_path()?;
     match fs::read_to_string(&path) {
         Ok(content) => {
-            let config: Config = toml::from_str(&content)
-                .with_context(|| format!("Failed to parse {}", path))?;
+            let config: Config =
+                toml::from_str(&content).with_context(|| format!("Failed to parse {}", path))?;
             Ok(config)
         }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Config::default()),
@@ -40,12 +40,9 @@ pub fn load() -> Result<Config> {
 pub fn save(config: &Config) -> Result<()> {
     let path = config_path()?;
     let config_dir = init::config_dir()?;
-    fs::create_dir_all(&config_dir)
-        .with_context(|| format!("Failed to create {}", config_dir))?;
-    let content = toml::to_string_pretty(config)
-        .context("Failed to serialize config")?;
-    fs::write(&path, &content)
-        .with_context(|| format!("Failed to write {}", path))?;
+    fs::create_dir_all(&config_dir).with_context(|| format!("Failed to create {}", config_dir))?;
+    let content = toml::to_string_pretty(config).context("Failed to serialize config")?;
+    fs::write(&path, &content).with_context(|| format!("Failed to write {}", path))?;
     Ok(())
 }
 

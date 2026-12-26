@@ -109,7 +109,10 @@ fn warn_cgroups_v2(opts: &AddOptions) {
 /// systemd-oomd ManagedOOM* directives only accept "auto" or "kill".
 fn validate_managed_oom(opts: &AddOptions) -> Result<()> {
     for (flag, val) in [
-        ("--managed-oom-memory-pressure", &opts.managed_oom_memory_pressure),
+        (
+            "--managed-oom-memory-pressure",
+            &opts.managed_oom_memory_pressure,
+        ),
         ("--managed-oom-swap", &opts.managed_oom_swap),
     ] {
         if let Some(v) = val {
@@ -122,6 +125,7 @@ fn validate_managed_oom(opts: &AddOptions) -> Result<()> {
 }
 
 fn run_timer(opts: AddOptions, parsed: cron::CronSchedule, sync: bool) -> Result<()> {
+    let is_manual = parsed.display.as_deref() == Some("@manual");
     if let Some(ref path) = opts.env_file {
         if !Path::new(path).exists() {
             bail!("Environment file not found: {}", path);
@@ -130,7 +134,9 @@ fn run_timer(opts: AddOptions, parsed: cron::CronSchedule, sync: bool) -> Result
 
     let dry_run = opts.dry_run;
     let no_notify = opts.no_notify;
-    let name = opts.name.unwrap_or_else(|| unit::derive_name(&opts.command));
+    let name = opts
+        .name
+        .unwrap_or_else(|| unit::derive_name(&opts.command));
 
     let unit_dir = init::unit_dir()?;
     let service_path = Path::new(&unit_dir).join(unit::service_filename(&name));
@@ -147,7 +153,10 @@ fn run_timer(opts: AddOptions, parsed: cron::CronSchedule, sync: bool) -> Result
     let workdir = resolve_workdir(opts.workdir)?;
     let resolved_command = init::resolve_command(&opts.command)?;
     let description = opts.description.unwrap_or_else(|| opts.command.clone());
-    let display_schedule = parsed.display.clone().unwrap_or_else(|| opts.schedule.clone());
+    let display_schedule = parsed
+        .display
+        .clone()
+        .unwrap_or_else(|| opts.schedule.clone());
     let original_command = if resolved_command != opts.command || opts.env_from.is_some() {
         Some(opts.command)
     } else {
@@ -155,8 +164,10 @@ fn run_timer(opts: AddOptions, parsed: cron::CronSchedule, sync: bool) -> Result
     };
 
     let on_failure = resolve_on_failure(no_notify)?;
-    let (exec_start_pre, original_exec_start_pre) = init::resolve_optional_exec(&opts.exec_start_pre)?;
-    let (exec_stop_post, original_exec_stop_post) = init::resolve_optional_exec(&opts.exec_stop_post)?;
+    let (exec_start_pre, original_exec_start_pre) =
+        init::resolve_optional_exec(&opts.exec_start_pre)?;
+    let (exec_stop_post, original_exec_stop_post) =
+        init::resolve_optional_exec(&opts.exec_stop_post)?;
 
     let config = unit::UnitConfig {
         name: name.clone(),
@@ -188,14 +199,26 @@ fn run_timer(opts: AddOptions, parsed: cron::CronSchedule, sync: bool) -> Result
     };
 
     let service_content = unit::generate_service(&config);
-    let timer_content = unit::generate_timer(&config);
+    let timer_content = if is_manual {
+        None
+    } else {
+        Some(unit::generate_timer(&config))
+    };
 
     if dry_run {
         println!("--- {} ---", unit::service_filename(&name));
         print!("{}", service_content);
-        println!();
-        println!("--- {} ---", unit::timer_filename(&name));
-        print!("{}", timer_content);
+        if let Some(timer_content) = &timer_content {
+            println!();
+            println!("--- {} ---", unit::timer_filename(&name));
+            print!("{}", timer_content);
+        } else {
+            println!();
+            println!(
+                "(@manual: no timer unit is created; trigger with: sdtab run {})",
+                name
+            );
+        }
         return Ok(());
     }
 
@@ -204,22 +227,31 @@ fn run_timer(opts: AddOptions, parsed: cron::CronSchedule, sync: bool) -> Result
         .with_context(|| format!("Failed to write {}", service_path.display()))?;
     println!("Created: {}", service_path.display());
 
-    fs::write(&timer_path, &timer_content)
-        .with_context(|| format!("Failed to write {}", timer_path.display()))?;
-    println!("Created: {}", timer_path.display());
-
     systemctl::daemon_reload()?;
-    let timer_unit = unit::timer_filename(&name);
-    if let Err(e) = systemctl::enable_and_start(&timer_unit) {
-        return bail_start_failure("Timer", &name, &e);
+    if let Some(timer_content) = &timer_content {
+        fs::write(&timer_path, timer_content)
+            .with_context(|| format!("Failed to write {}", timer_path.display()))?;
+        println!("Created: {}", timer_path.display());
+        let timer_unit = unit::timer_filename(&name);
+        if let Err(e) = systemctl::enable_and_start(&timer_unit) {
+            return bail_start_failure("Timer", &name, &e);
+        }
+        println!("Timer '{}' is now active.", name);
+    } else {
+        println!(
+            "Manual unit '{}' is ready (no timer; trigger with: sdtab run {})",
+            name, name
+        );
     }
-
-    println!("Timer '{}' is now active.", name);
     println!("  Schedule: {}", display_schedule);
     println!("  Command:  {}", resolved_command);
 
     // Show next 5 execution times
-    if let Some(cal) = config.schedule.as_ref().and_then(|s| s.on_calendar.as_ref()) {
+    if let Some(cal) = config
+        .schedule
+        .as_ref()
+        .and_then(|s| s.on_calendar.as_ref())
+    {
         if let Ok(times) = systemctl::next_runs(cal, 5) {
             if !times.is_empty() {
                 println!("\n  Next {} runs:", times.len());
@@ -257,7 +289,9 @@ fn run_service(opts: AddOptions, sync: bool) -> Result<()> {
         }
     }
 
-    let name = opts.name.unwrap_or_else(|| unit::derive_name(&opts.command));
+    let name = opts
+        .name
+        .unwrap_or_else(|| unit::derive_name(&opts.command));
 
     let unit_dir = init::unit_dir()?;
     let service_path = Path::new(&unit_dir).join(unit::service_filename(&name));
@@ -279,8 +313,10 @@ fn run_service(opts: AddOptions, sync: bool) -> Result<()> {
     };
 
     let on_failure = resolve_on_failure(no_notify)?;
-    let (exec_start_pre, original_exec_start_pre) = init::resolve_optional_exec(&opts.exec_start_pre)?;
-    let (exec_stop_post, original_exec_stop_post) = init::resolve_optional_exec(&opts.exec_stop_post)?;
+    let (exec_start_pre, original_exec_start_pre) =
+        init::resolve_optional_exec(&opts.exec_start_pre)?;
+    let (exec_stop_post, original_exec_stop_post) =
+        init::resolve_optional_exec(&opts.exec_stop_post)?;
 
     let config = unit::UnitConfig {
         name: name.clone(),

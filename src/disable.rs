@@ -16,6 +16,13 @@ pub fn run(name: &str) -> Result<()> {
     }
 
     let is_timer = timer_path.exists();
+    if !is_timer && service_path.exists() {
+        let content = std::fs::read_to_string(&service_path).unwrap_or_default();
+        if content.lines().any(|l| l.trim() == "# sdtab:cron=@manual") {
+            println!("'{}' is manual-only (no timer to disable).", name);
+            return Ok(());
+        }
+    }
 
     if is_timer {
         let timer_unit = unit::timer_filename(name);

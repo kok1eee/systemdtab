@@ -18,7 +18,10 @@ pub fn sync_default_if_adopted() -> Result<()> {
         return Ok(());
     }
     run(Some(&path))?;
-    println!("Synced: {} (Sdtabfile.toml kept in sync with live state)", path);
+    println!(
+        "Synced: {} (Sdtabfile.toml kept in sync with live state)",
+        path
+    );
     Ok(())
 }
 
@@ -32,7 +35,8 @@ pub fn run(output: Option<&str>) -> Result<()> {
         match unit.unit_type {
             parse_unit::UnitType::Timer => {
                 let schedule = unit.cron_expr.unwrap_or_else(|| "?".to_string());
-                let description = sdtabfile::description_if_different(&unit.description, &unit.command);
+                let description =
+                    sdtabfile::description_if_different(&unit.description, &unit.command);
                 timers.insert(
                     unit.name,
                     TimerEntry {
@@ -58,7 +62,8 @@ pub fn run(output: Option<&str>) -> Result<()> {
                 );
             }
             parse_unit::UnitType::Service => {
-                let description = sdtabfile::description_if_different(&unit.description, &unit.command);
+                let description =
+                    sdtabfile::description_if_different(&unit.description, &unit.command);
                 services.insert(
                     unit.name,
                     ServiceEntry {
@@ -86,13 +91,11 @@ pub fn run(output: Option<&str>) -> Result<()> {
     }
 
     let sdtabfile = Sdtabfile { timers, services };
-    let toml_str = toml::to_string_pretty(&sdtabfile)
-        .context("Failed to serialize to TOML")?;
+    let toml_str = toml::to_string_pretty(&sdtabfile).context("Failed to serialize to TOML")?;
 
     match output {
         Some(path) => {
-            fs::write(path, &toml_str)
-                .with_context(|| format!("Failed to write {}", path))?;
+            fs::write(path, &toml_str).with_context(|| format!("Failed to write {}", path))?;
             println!("Exported to: {}", path);
         }
         None => {
@@ -109,7 +112,10 @@ mod tests {
 
     #[test]
     fn test_description_if_different() {
-        assert_eq!(sdtabfile::description_if_different("echo hello", "echo hello"), None);
+        assert_eq!(
+            sdtabfile::description_if_different("echo hello", "echo hello"),
+            None
+        );
         assert_eq!(
             sdtabfile::description_if_different("daily report", "uv run ./report.py"),
             Some("daily report".to_string())

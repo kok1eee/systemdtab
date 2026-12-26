@@ -38,12 +38,19 @@ pub fn run(name: Option<&str>, dry_run: bool) -> Result<()> {
         if let Some(n) = name {
             // User asked to upgrade a specific unit — tell them why we skipped.
             if units.iter().any(|u| u.name == n) {
-                println!("'{}' is already at template version {}.", n, unit::TEMPLATE_VERSION);
+                println!(
+                    "'{}' is already at template version {}.",
+                    n,
+                    unit::TEMPLATE_VERSION
+                );
             } else {
                 println!("'{}' not found.", n);
             }
         } else {
-            println!("All units are already at template version {}. Nothing to do.", unit::TEMPLATE_VERSION);
+            println!(
+                "All units are already at template version {}. Nothing to do.",
+                unit::TEMPLATE_VERSION
+            );
         }
         return Ok(());
     }
@@ -59,14 +66,23 @@ pub fn run(name: Option<&str>, dry_run: bool) -> Result<()> {
     for u in &targets {
         if u.template_version >= unit::TEMPLATE_VERSION {
             // Filtered by name but already current.
-            println!("'{}' is already at template version {}.", u.name, unit::TEMPLATE_VERSION);
+            println!(
+                "'{}' is already at template version {}.",
+                u.name,
+                unit::TEMPLATE_VERSION
+            );
             skipped += 1;
             continue;
         }
         match upgrade_unit(u, dry_run) {
             Ok(actions) => {
                 upgraded += 1;
-                println!("✓ {} (v{} → v{})", u.name, u.template_version, unit::TEMPLATE_VERSION);
+                println!(
+                    "✓ {} (v{} → v{})",
+                    u.name,
+                    u.template_version,
+                    unit::TEMPLATE_VERSION
+                );
                 for action in actions {
                     println!("    {}", action);
                 }
@@ -110,19 +126,29 @@ fn upgrade_unit(u: &parse_unit::ParsedUnit, dry_run: bool) -> Result<Vec<String>
     if !dry_run {
         stamp_service_file(&u.name)?;
     }
-    actions.push(format!("stamped # sdtab:template_version={}", unit::TEMPLATE_VERSION));
+    actions.push(format!(
+        "stamped # sdtab:template_version={}",
+        unit::TEMPLATE_VERSION
+    ));
 
     Ok(actions)
 }
 
 /// Apply a single migration step. Each target_version has a known set of new
 /// directives that must be injected into the drop-in file.
-fn apply_migration(u: &parse_unit::ParsedUnit, target_version: u32, dry_run: bool) -> Result<Vec<String>> {
+fn apply_migration(
+    u: &parse_unit::ParsedUnit,
+    target_version: u32,
+    dry_run: bool,
+) -> Result<Vec<String>> {
     match target_version {
         2 => migrate_v2_syslog_identifier(u, dry_run),
         3 => migrate_v3_success_exit_status(u, dry_run),
         4 => migrate_v4_start_limit(u, dry_run),
-        _ => anyhow::bail!("no migration defined for template version {}", target_version),
+        _ => anyhow::bail!(
+            "no migration defined for template version {}",
+            target_version
+        ),
     }
 }
 
@@ -146,7 +172,10 @@ fn migrate_v2_syslog_identifier(u: &parse_unit::ParsedUnit, dry_run: bool) -> Re
 /// (SIGTERM during `sdtab restart`) is not reported as failure by `OnFailure=`.
 /// Cron-triggered timers run `Type=oneshot` and exit naturally — they don't
 /// receive SIGTERM, so we skip them.
-fn migrate_v3_success_exit_status(u: &parse_unit::ParsedUnit, dry_run: bool) -> Result<Vec<String>> {
+fn migrate_v3_success_exit_status(
+    u: &parse_unit::ParsedUnit,
+    dry_run: bool,
+) -> Result<Vec<String>> {
     if !matches!(u.unit_type, parse_unit::UnitType::Service) {
         return Ok(vec!["skipped (timer — SIGTERM does not apply)".to_string()]);
     }
@@ -170,7 +199,9 @@ fn migrate_v3_success_exit_status(u: &parse_unit::ParsedUnit, dry_run: bool) -> 
 /// notification fires.
 fn migrate_v4_start_limit(u: &parse_unit::ParsedUnit, dry_run: bool) -> Result<Vec<String>> {
     if !matches!(u.unit_type, parse_unit::UnitType::Service) {
-        return Ok(vec!["skipped (timer — StartLimit only matters for restart loops)".to_string()]);
+        return Ok(vec![
+            "skipped (timer — StartLimit only matters for restart loops)".to_string(),
+        ]);
     }
     let directives = "StartLimitIntervalSec=300\nStartLimitBurst=3";
     if !dry_run {
@@ -181,7 +212,9 @@ fn migrate_v4_start_limit(u: &parse_unit::ParsedUnit, dry_run: bool) -> Result<V
         );
         write_dropin(&u.name, "v4-start-limit.conf", &content)?;
     }
-    Ok(vec!["drop-in: StartLimitIntervalSec=300 + StartLimitBurst=3".to_string()])
+    Ok(vec![
+        "drop-in: StartLimitIntervalSec=300 + StartLimitBurst=3".to_string(),
+    ])
 }
 
 /// Write (or overwrite) a drop-in file for the given unit.
@@ -207,11 +240,14 @@ fn dropin_dir(unit_name: &str) -> Result<PathBuf> {
 fn stamp_service_file(unit_name: &str) -> Result<()> {
     let unit_dir = init::unit_dir()?;
     let path = Path::new(&unit_dir).join(unit::service_filename(unit_name));
-    let content = fs::read_to_string(&path)
-        .with_context(|| format!("Failed to read {}", path.display()))?;
+    let content =
+        fs::read_to_string(&path).with_context(|| format!("Failed to read {}", path.display()))?;
 
     let stamp = format!("# sdtab:template_version={}", unit::TEMPLATE_VERSION);
-    let new_content = if content.lines().any(|l| l.trim().starts_with("# sdtab:template_version=")) {
+    let new_content = if content
+        .lines()
+        .any(|l| l.trim().starts_with("# sdtab:template_version="))
+    {
         // Replace existing line
         let mut out = String::with_capacity(content.len());
         for line in content.lines() {
@@ -248,8 +284,7 @@ fn stamp_service_file(unit_name: &str) -> Result<()> {
         out
     };
 
-    fs::write(&path, new_content)
-        .with_context(|| format!("Failed to write {}", path.display()))?;
+    fs::write(&path, new_content).with_context(|| format!("Failed to write {}", path.display()))?;
     Ok(())
 }
 
@@ -271,7 +306,10 @@ mod tests {
             }
             out.push('\n');
         }
-        assert!(out.contains(&format!("# sdtab:template_version={}", unit::TEMPLATE_VERSION)));
+        assert!(out.contains(&format!(
+            "# sdtab:template_version={}",
+            unit::TEMPLATE_VERSION
+        )));
         assert!(!out.contains("# sdtab:template_version=1"));
     }
 
@@ -291,11 +329,17 @@ mod tests {
             }
         }
         assert!(inserted);
-        assert!(out.contains(&format!("# sdtab:template_version={}", unit::TEMPLATE_VERSION)));
+        assert!(out.contains(&format!(
+            "# sdtab:template_version={}",
+            unit::TEMPLATE_VERSION
+        )));
         // Stamp should be on the line right after type=
         let lines: Vec<&str> = out.lines().collect();
         assert_eq!(lines[0], "# sdtab:type=timer");
-        assert_eq!(lines[1], format!("# sdtab:template_version={}", unit::TEMPLATE_VERSION));
+        assert_eq!(
+            lines[1],
+            format!("# sdtab:template_version={}", unit::TEMPLATE_VERSION)
+        );
     }
 
     #[test]

@@ -61,8 +61,8 @@ fn print_service_status(name: &str) -> Result<()> {
         .unwrap_or_else(|_| "unknown".to_string());
     let sub = systemctl::show_property(&service_unit, "SubState")
         .unwrap_or_else(|_| "unknown".to_string());
-    let pid = systemctl::show_property(&service_unit, "MainPID")
-        .unwrap_or_else(|_| "?".to_string());
+    let pid =
+        systemctl::show_property(&service_unit, "MainPID").unwrap_or_else(|_| "?".to_string());
 
     println!("Status:  {} ({})", active, sub);
     if active == "active" && pid != "0" {

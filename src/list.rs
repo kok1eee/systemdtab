@@ -60,15 +60,20 @@ pub fn run(json: bool, sort: SortOrder) -> Result<()> {
                 } else {
                     Section::Disabled
                 };
-                ("service", "@service".to_string(), active_state, u64::MAX, section)
+                (
+                    "service",
+                    "@service".to_string(),
+                    active_state,
+                    u64::MAX,
+                    section,
+                )
             }
             parse_unit::UnitType::Timer => {
                 let timer_unit = unit::timer_filename(&unit.name);
                 let timer_active = systemctl::show_property(&timer_unit, "ActiveState")
                     .unwrap_or_else(|_| "unknown".to_string());
-                let next_run_raw =
-                    systemctl::show_property(&timer_unit, "NextElapseUSecRealtime")
-                        .unwrap_or_else(|_| "?".to_string());
+                let next_run_raw = systemctl::show_property(&timer_unit, "NextElapseUSecRealtime")
+                    .unwrap_or_else(|_| "?".to_string());
                 let next_run = format_next_run(&next_run_raw);
                 let schedule = unit.cron_expr.as_deref().unwrap_or("?").to_string();
                 let epoch = parse_datetime_sort_key(&next_run_raw);
@@ -114,9 +119,7 @@ pub fn run(json: bool, sort: SortOrder) -> Result<()> {
             });
         }
         SortOrder::Name => {
-            entries.sort_by(|a, b| {
-                a.section.cmp(&b.section).then(a.name.cmp(&b.name))
-            });
+            entries.sort_by(|a, b| a.section.cmp(&b.section).then(a.name.cmp(&b.name)));
         }
     }
 
@@ -142,11 +145,11 @@ fn truncate(s: &str, max: usize) -> String {
 
 fn format_status(status: &str, use_color: bool) -> String {
     let (marker, color_code) = match status {
-        "active" => ("●", "\x1b[32m"),    // green
-        "failed" => ("●", "\x1b[31m"),    // red
-        "inactive" => ("○", "\x1b[33m"),  // yellow
-        "disabled" => ("○", "\x1b[90m"),  // gray
-        _ => ("○", "\x1b[90m"),           // gray
+        "active" => ("●", "\x1b[32m"),   // green
+        "failed" => ("●", "\x1b[31m"),   // red
+        "inactive" => ("○", "\x1b[33m"), // yellow
+        "disabled" => ("○", "\x1b[90m"), // gray
+        _ => ("○", "\x1b[90m"),          // gray
     };
 
     if use_color {

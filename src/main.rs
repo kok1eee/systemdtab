@@ -26,7 +26,11 @@ use anyhow::Result;
 use clap::{Parser, Subcommand, ValueEnum};
 
 #[derive(Parser)]
-#[command(name = "sdtab", about = "systemd timer management made simple")]
+#[command(
+    name = "sdtab",
+    version,
+    about = "systemd timer management made simple"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -198,22 +202,43 @@ fn run() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Init { slack_webhook, slack_mention } => init::run(slack_webhook.as_deref(), slack_mention.as_deref())?,
+        Commands::Init {
+            slack_webhook,
+            slack_mention,
+        } => init::run(slack_webhook.as_deref(), slack_mention.as_deref())?,
         Commands::Add(opts) => add::run(opts)?,
         Commands::Draft(opts) => add::run_no_sync(opts)?,
         Commands::List { json, sort } => list::run(json, sort)?,
         Commands::Remove { name } => remove::run(&name)?,
         Commands::Edit { name } => edit::run(&name)?,
-        Commands::Logs { name, follow, lines, priority, all, failed, since } => {
-            logs::run(name.as_deref(), follow, lines, priority, all, failed, since.as_deref())?
-        }
+        Commands::Logs {
+            name,
+            follow,
+            lines,
+            priority,
+            all,
+            failed,
+            since,
+        } => logs::run(
+            name.as_deref(),
+            follow,
+            lines,
+            priority,
+            all,
+            failed,
+            since.as_deref(),
+        )?,
         Commands::Restart { names, all } => restart::run(&names, all)?,
         Commands::Run { name } => run::run(&name)?,
         Commands::Status { name } => status::run(&name)?,
         Commands::Enable { name } => enable::run(&name)?,
         Commands::Disable { name } => disable::run(&name)?,
         Commands::Export { output } => export::run(output.as_deref())?,
-        Commands::Apply { file, prune, dry_run } => apply::run(&file, prune, dry_run)?,
+        Commands::Apply {
+            file,
+            prune,
+            dry_run,
+        } => apply::run(&file, prune, dry_run)?,
         Commands::Upgrade { name, dry_run } => upgrade::run(name.as_deref(), dry_run)?,
         Commands::Doctor => doctor::run()?,
         Commands::Oomd { cmd } => oomd::run(cmd)?,

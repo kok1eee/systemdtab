@@ -56,10 +56,7 @@ pub struct ServiceEntry {
     pub workdir: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    #[serde(
-        default,
-        skip_serializing_if = "is_default_restart"
-    )]
+    #[serde(default, skip_serializing_if = "is_default_restart")]
     pub restart: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub env_file: Option<String>,
@@ -196,7 +193,10 @@ mod tests {
         assert!(!toml_str.contains("description"));
 
         let parsed: Sdtabfile = toml::from_str(&toml_str).unwrap();
-        assert_eq!(parsed.services["web"].restart, Some("on-failure".to_string()));
+        assert_eq!(
+            parsed.services["web"].restart,
+            Some("on-failure".to_string())
+        );
         assert_eq!(parsed.services["web"].env, vec!["NODE_ENV=production"]);
     }
 

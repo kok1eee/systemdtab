@@ -68,7 +68,10 @@ fn oomd_conf_content(swap: &str, pressure: &str, duration: &str) -> String {
 fn setup(opts: SetupOptions) -> Result<()> {
     let uid = current_uid()?;
     let home = std::env::var("HOME").context("HOME not set")?;
-    let user_app_slice = format!("{}/.config/systemd/user/app.slice.d/10-sdtab-oomd.conf", home);
+    let user_app_slice = format!(
+        "{}/.config/systemd/user/app.slice.d/10-sdtab-oomd.conf",
+        home
+    );
 
     let oomd_conf = oomd_conf_content(
         &opts.swap_used_limit,
@@ -90,7 +93,11 @@ fn setup(opts: SetupOptions) -> Result<()> {
     if opts.dry_run {
         println!("# sdtab oomd setup (dry-run)\n");
         for (path, content, is_system) in &files {
-            println!("--- {} {} ---", path, if *is_system { "(sudo)" } else { "(user)" });
+            println!(
+                "--- {} {} ---",
+                path,
+                if *is_system { "(sudo)" } else { "(user)" }
+            );
             print!("{}", content);
             println!();
         }
@@ -98,7 +105,10 @@ fn setup(opts: SetupOptions) -> Result<()> {
         println!("  sudo systemctl daemon-reload && systemctl --user daemon-reload");
         println!("  sudo systemctl enable --now systemd-oomd");
         println!("  systemctl --user set-property --runtime app.slice ManagedOOMMemoryPressure=kill ManagedOOMSwap=kill");
-        println!("  sudo systemctl set-property --runtime user@{}.service ManagedOOMMemoryPressure=kill", uid);
+        println!(
+            "  sudo systemctl set-property --runtime user@{}.service ManagedOOMMemoryPressure=kill",
+            uid
+        );
         println!("\nNote: kill policies are scoped to app.slice / user@.service; interactive");
         println!("sessions (outside user@.service) are never targeted.");
         return Ok(());
@@ -123,12 +133,20 @@ fn setup(opts: SetupOptions) -> Result<()> {
     // Apply at runtime so already-active cgroups are monitored immediately
     // (daemon-reload alone does not rewrite the ManagedOOM xattr on live cgroups).
     run_checked(Command::new("systemctl").args([
-        "--user", "set-property", "--runtime", "app.slice",
-        "ManagedOOMMemoryPressure=kill", "ManagedOOMSwap=kill",
+        "--user",
+        "set-property",
+        "--runtime",
+        "app.slice",
+        "ManagedOOMMemoryPressure=kill",
+        "ManagedOOMSwap=kill",
     ]))?;
     let user_svc = format!("user@{}.service", uid);
     run_checked(Command::new("sudo").args([
-        "systemctl", "set-property", "--runtime", user_svc.as_str(), "ManagedOOMMemoryPressure=kill",
+        "systemctl",
+        "set-property",
+        "--runtime",
+        user_svc.as_str(),
+        "ManagedOOMMemoryPressure=kill",
     ]))?;
 
     println!("\nsystemd-oomd is enabled and monitoring app.slice. Verify with: sudo oomctl");
@@ -178,7 +196,9 @@ fn write_user_file(path: &str, content: &str) -> Result<()> {
 }
 
 fn run_checked(cmd: &mut Command) -> Result<()> {
-    let status = cmd.status().with_context(|| format!("Failed to run {:?}", cmd))?;
+    let status = cmd
+        .status()
+        .with_context(|| format!("Failed to run {:?}", cmd))?;
     if !status.success() {
         bail!("command failed: {:?}", cmd);
     }
@@ -186,7 +206,10 @@ fn run_checked(cmd: &mut Command) -> Result<()> {
 }
 
 fn current_uid() -> Result<u32> {
-    let out = Command::new("id").arg("-u").output().context("Failed to run id -u")?;
+    let out = Command::new("id")
+        .arg("-u")
+        .output()
+        .context("Failed to run id -u")?;
     String::from_utf8_lossy(&out.stdout)
         .trim()
         .parse()
