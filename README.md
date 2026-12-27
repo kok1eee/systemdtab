@@ -35,9 +35,12 @@ web     service  @service     node server.js        ● active
 ## Install
 
 ```bash
-# Pre-built binary (no Rust required)
-curl -L https://github.com/kok1eee/systemdtab/releases/latest/download/sdtab-x86_64-linux \
+# Pre-built static binary (no Rust required; use sdtab-aarch64-linux-musl on arm64)
+curl -L https://github.com/kok1eee/systemdtab/releases/latest/download/sdtab-x86_64-linux-musl \
   -o ~/.local/bin/sdtab && chmod +x ~/.local/bin/sdtab
+# Check sha256 and build provenance attestation:
+#   curl -L .../sdtab-x86_64-linux-musl.sha256
+#   gh attestation verify ~/.local/bin/sdtab --repo kok1eee/systemdtab
 
 # Or via Cargo
 cargo install systemdtab
@@ -310,7 +313,7 @@ cargo test
 
 ## AI Agent Support
 
-`sdtab init` installs a [Claude Code](https://docs.anthropic.com/en/docs/claude-code) skill file to `~/.claude/commands/sdtab.md`. After that, you can manage systemd timers from any project with natural language:
+`sdtab init --install-skill` installs a [Claude Code](https://docs.anthropic.com/en/docs/claude-code) skill file to `~/.claude/commands/sdtab.md` (opt-in). After that, you can manage systemd timers from any project with natural language:
 
 ```
 You> /sdtab run report.py every day at 9am

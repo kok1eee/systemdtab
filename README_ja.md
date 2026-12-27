@@ -35,9 +35,12 @@ web     service  @service     node server.js        ● active
 ## インストール
 
 ```bash
-# プリビルドバイナリ（Rust不要）
-curl -L https://github.com/kok1eee/systemdtab/releases/latest/download/sdtab-x86_64-linux \
+# プリビルド静的バイナリ（Rust不要。arm64 は sdtab-aarch64-linux-musl）
+curl -L https://github.com/kok1eee/systemdtab/releases/latest/download/sdtab-x86_64-linux-musl \
   -o ~/.local/bin/sdtab && chmod +x ~/.local/bin/sdtab
+# sha256 とビルド来歴 attestation の確認:
+#   curl -L .../sdtab-x86_64-linux-musl.sha256
+#   gh attestation verify ~/.local/bin/sdtab --repo kok1eee/systemdtab
 
 # または Cargo 経由
 cargo install systemdtab
@@ -127,7 +130,7 @@ sdtab apply Sdtabfile.toml
 
 > `sdtab apply` は変更されたユニットを**停止せずにファイルを上書き → daemon-reload** で更新します。restart が必要なユニットだけを再起動します: サービスの description のみの変更は restart をスキップ、タイマーのサービス側変更（コマンド、env など）は次回トリガーで反映されるため timer の restart は不要です。
 
-> `sdtab init` は [Claude Code](https://docs.anthropic.com/en/docs/claude-code) のスキルファイルを `~/.claude/commands/sdtab.md` にインストールし、どのプロジェクトからでも `/sdtab` コマンドを使えるようにします。
+> `sdtab init --install-skill` は [Claude Code](https://docs.anthropic.com/en/docs/claude-code) のスキルファイルを `~/.claude/commands/sdtab.md` にインストールします（opt-in）。どのプロジェクトからでも `/sdtab` コマンドを使えるようにします。
 
 ## スケジュール構文
 
