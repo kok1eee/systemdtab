@@ -58,6 +58,7 @@ pub fn run(output: Option<&str>) -> Result<()> {
                         random_delay: unit.random_delay,
                         env: unit.env,
                         no_notify: unit.no_notify,
+                        rerun: unit.rerun,
                     },
                 );
             }
@@ -84,6 +85,7 @@ pub fn run(output: Option<&str>) -> Result<()> {
                         log_level_max: unit.log_level_max,
                         env: unit.env,
                         no_notify: unit.no_notify,
+                        rerun: unit.rerun,
                     },
                 );
             }
@@ -145,6 +147,7 @@ mod tests {
                 random_delay: None,
                 env: vec![],
                 no_notify: false,
+                rerun: None,
                 env_from: None,
             },
         );

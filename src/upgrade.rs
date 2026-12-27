@@ -365,6 +365,7 @@ mod tests {
             random_delay: None,
             env: vec![],
             no_notify: false,
+            rerun: None,
             env_from: None,
             template_version: 1,
         };

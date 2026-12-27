@@ -6,7 +6,7 @@ systemd timer と常駐サービスを crontab のように簡単に管理する
 
 | コマンド | 機能 |
 |---------|------|
-| `sdtab init [--slack-webhook URL] [--slack-mention USER_ID]` | linger 有効化 + ディレクトリ作成 + Claude Code スキルインストール + Slack通知設定 |
+| `sdtab init [--slack-webhook URL] [--slack-mention USER_ID] [--on-failure-command PATH]` | linger 有効化 + ディレクトリ作成 + Claude Code スキルインストール + 失敗通知設定 |
 | `sdtab add "<schedule>" "<command>" [--dry-run]` | タイマー追加 |
 | `sdtab add "@service" "<command>" [--dry-run]` | 常駐サービス追加 |
 | `sdtab list [--json] [--sort time\|name]` | 管理中タイマー・サービス一覧（色付き●/○ステータス、descriptionサブライン表示） |
@@ -79,6 +79,7 @@ systemd timer と常駐サービスを crontab のように簡単に管理する
 ### 失敗通知
 
 - `sdtab init --slack-webhook URL [--slack-mention USER_ID]` で設定
+- `sdtab init --on-failure-command /abs/path` で curl の代わりに任意コマンドを ExecStart に設定（絶対パス 1 つ。空白・改行・`%`・`$` は拒否。コマンドだけでも有効）
 - テンプレートユニット `sdtab-notify@.service` が生成される
 - 以降追加するユニットに自動で `OnFailure=` が設定される
 - `--no-notify` で個別に無効化可能
@@ -116,8 +117,9 @@ src/
 
 - ユーザーレベルタイマー（`--user`）のみ。システムレベルは対象外
 - 管理ユニットには `sdtab-` プレフィックスを付与
-- メタデータは `.service` ファイルのコメントに保存（`# sdtab:type=`, `# sdtab:cron=`, `# sdtab:restart=`, `# sdtab:command=`, `# sdtab:no-notify=true`）
-- 失敗通知は systemd `OnFailure=` + テンプレートユニット `sdtab-notify@.service` で実現（Slack webhook）
+- メタデータは `.service` ファイルのコメントに保存（`# sdtab:type=`, `# sdtab:cron=`, `# sdtab:restart=`, `# sdtab:command=`, `# sdtab:no-notify=true`, `# sdtab:rerun=<safe|never>`）
+- `rerun = "safe" | "never"` は失敗ユニットの自動再実行可否（sdtab は保持して往復させるだけ。apply は不正値を `--dry-run` でも拒否、`rerun` 変更はサービス再起動しない）
+- 失敗通知は systemd `OnFailure=` + テンプレートユニット `sdtab-notify@.service` で実現（Slack webhook または `on_failure_command`）
 - cron パーサーは自前実装（依存最小化）。拡張構文（`@mon/9`, `@1st/8` 等）もサポート
 - 依存: `clap` + `anyhow` + `serde` + `toml` + `serde_json`
 
@@ -125,7 +127,7 @@ src/
 
 ```bash
 cargo build
-cargo test        # cron パーサー、unit 生成、TOML シリアライズ等 93 テスト
+cargo test        # cron パーサー、unit 生成、TOML シリアライズ等 146 テスト
 cargo build --release
 cp target/release/sdtab ~/.local/bin/  # インストール
 ```

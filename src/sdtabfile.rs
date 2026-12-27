@@ -48,6 +48,9 @@ pub struct TimerEntry {
     pub env: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_notify: bool,
+    /// Auto-rerun policy for failed runs ("safe" | "never").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rerun: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -87,6 +90,9 @@ pub struct ServiceEntry {
     pub env: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub no_notify: bool,
+    /// Auto-rerun policy for failed runs ("safe" | "never").
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rerun: Option<String>,
 }
 
 /// Convert description to Option: None if it equals command (convention: omit when same)
@@ -145,6 +151,7 @@ mod tests {
                 random_delay: None,
                 env: vec![],
                 no_notify: false,
+                rerun: None,
                 env_from: None,
             },
         );
@@ -181,6 +188,7 @@ mod tests {
                 log_level_max: None,
                 env: vec!["NODE_ENV=production".to_string()],
                 no_notify: false,
+                rerun: None,
             },
         );
         let file = Sdtabfile {
@@ -223,6 +231,7 @@ mod tests {
                 log_level_max: None,
                 env: vec![],
                 no_notify: false,
+                rerun: None,
             },
         );
         let file = Sdtabfile {
@@ -263,6 +272,7 @@ mod tests {
                 random_delay: None,
                 env: vec![],
                 no_notify: true,
+                rerun: None,
                 env_from: None,
             },
         );
@@ -297,6 +307,7 @@ mod tests {
                 random_delay: None,
                 env: vec![],
                 no_notify: false,
+                rerun: None,
                 env_from: None,
             },
         );
@@ -331,5 +342,50 @@ workdir = "/home/user"
 "#;
         let file: Sdtabfile = toml::from_str(toml_str).unwrap();
         assert!(!file.timers["normal"].no_notify);
+    }
+
+    #[test]
+    fn test_rerun_roundtrip() {
+        let toml_str = r#"
+[timers.report]
+schedule = "0 9 * * *"
+command = "echo hi"
+workdir = "/home/user"
+rerun = "safe"
+
+[services.web]
+command = "node index.js"
+workdir = "/home/user"
+rerun = "never"
+"#;
+        let file: Sdtabfile = toml::from_str(toml_str).unwrap();
+        assert_eq!(file.timers["report"].rerun.as_deref(), Some("safe"));
+        assert_eq!(file.services["web"].rerun.as_deref(), Some("never"));
+
+        let out = toml::to_string_pretty(&file).unwrap();
+        assert!(out.contains("rerun = \"safe\""));
+        assert!(out.contains("rerun = \"never\""));
+        let parsed: Sdtabfile = toml::from_str(&out).unwrap();
+        assert_eq!(parsed.timers["report"].rerun.as_deref(), Some("safe"));
+        assert_eq!(parsed.services["web"].rerun.as_deref(), Some("never"));
+    }
+
+    #[test]
+    fn test_rerun_omitted_when_none() {
+        let toml_str = r#"
+[timers.normal]
+schedule = "0 9 * * *"
+command = "echo test"
+workdir = "/home/user"
+
+[services.web]
+command = "node index.js"
+workdir = "/home/user"
+"#;
+        let file: Sdtabfile = toml::from_str(toml_str).unwrap();
+        assert!(file.timers["normal"].rerun.is_none());
+        assert!(file.services["web"].rerun.is_none());
+        let out = toml::to_string_pretty(&file).unwrap();
+        assert!(!out.contains("rerun"));
     }
 }

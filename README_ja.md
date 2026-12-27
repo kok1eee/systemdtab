@@ -106,7 +106,7 @@ sdtab apply Sdtabfile.toml
 
 | コマンド | 説明 |
 |---------|------|
-| `sdtab init [--slack-webhook URL] [--slack-mention USER_ID]` | linger 有効化 + ディレクトリ作成 + Slack通知設定 |
+| `sdtab init [--slack-webhook URL] [--slack-mention USER_ID] [--on-failure-command PATH]` | linger 有効化 + ディレクトリ作成 + 失敗通知設定 |
 | `sdtab add "<schedule>" "<command>" [--dry-run]` | タイマーを追加 |
 | `sdtab add "@service" "<command>" [--dry-run]` | 常駐サービスを追加 |
 | `sdtab list [--json] [--sort time\|name]` | 管理中のタイマー・サービス一覧（デフォルト: 次回実行時刻順） |
@@ -192,6 +192,14 @@ sdtab init --slack-webhook "https://hooks.slack.com/services/T.../B.../xxx" --sl
 
 テンプレートユニット `sdtab-notify@.service` が作成され、以降追加されるすべてのユニットに `OnFailure=sdtab-notify@%n.service` が設定されます。タイマーやサービスが失敗すると、systemd が通知ユニットを起動し、`curl` で Slack にメッセージを送信します。
 
+Slack の curl テンプレートの代わりに任意のコマンドを失敗時に実行する場合は、絶対パスを指定します（空白・改行・`%`・`$` は不可）:
+
+```bash
+sdtab init --on-failure-command /usr/local/bin/notify.sh
+```
+
+コマンドには `SDTAB_UNIT=%i`、`SDTAB_HOST=%H`、`SDTAB_MENTION=...` が渡され、`EnvironmentFile` は `-` 付き（任意）になります。webhook なしでコマンドだけ設定しても `OnFailure=` が有効になります。
+
 特定のユニットで通知を無効化するには:
 
 ```bash
@@ -218,6 +226,7 @@ schedule = "0 3 * * *"
 command = "./backup.sh"
 workdir = "/home/user/project"
 memory_max = "512M"
+rerun = "safe"
 
 [services.web]
 command = "node dist/index.js"
@@ -225,7 +234,10 @@ workdir = "/home/user/app"
 description = "Web Server"
 restart = "on-failure"
 env_file = "/home/user/.env"
+rerun = "never"
 ```
+
+`rerun = "safe" | "never"` は失敗したユニットの自動再実行可否を表します。sdtab は `# sdtab:rerun=<値>` として保持し export/apply で往復させます。それ以外の値は `sdtab apply` が拒否します（`--dry-run` でも同様）。`rerun` の変更はユニットファイルを再生成しますが、稼働中のサービスは再起動しません。
 
 `sdtab apply Sdtabfile.toml` でファイルからユニットを一括作成できます。`--prune` を付けると sdtab 管理下のユニットでファイルにないものを削除します。
 
@@ -300,7 +312,7 @@ sdtab は `~/.config/systemd/user/` に `sdtab-` プレフィックス付きの�
 
 ## テスト
 
-cron パーサー、ユニットファイル生成、TOML シリアライズは 93 個のユニットテストでカバーされています:
+cron パーサー、ユニットファイル生成、TOML シリアライズは 146 個のユニットテストでカバーされています:
 
 ```bash
 cargo test

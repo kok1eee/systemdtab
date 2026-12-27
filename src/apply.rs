@@ -26,6 +26,19 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
     let sdtabfile: Sdtabfile =
         toml::from_str(&toml_content).with_context(|| format!("Failed to parse {}", file))?;
 
+    // Validate rerun values up front so invalid config fails even with --dry-run
+    // and before any unit file is written.
+    for (name, entry) in &sdtabfile.timers {
+        if let Some(val) = entry.rerun.as_deref() {
+            validate_rerun(val).with_context(|| format!("Invalid rerun for timer '{}'", name))?;
+        }
+    }
+    for (name, entry) in &sdtabfile.services {
+        if let Some(val) = entry.rerun.as_deref() {
+            validate_rerun(val).with_context(|| format!("Invalid rerun for service '{}'", name))?;
+        }
+    }
+
     let current_units = parse_unit::scan_all_units()?;
     let unit_dir = init::unit_dir()?;
     let dir_path = Path::new(&unit_dir);
@@ -332,15 +345,21 @@ fn resolve_on_failure(no_notify: bool) -> Result<Option<String>> {
         return Ok(None);
     }
     let cfg = config::load()?;
-    if cfg.notify.slack_webhook.is_some() {
-        Ok(Some("sdtab-notify@%n.service".to_string()))
-    } else {
-        Ok(None)
+    Ok(cfg.notify.on_failure_target().map(str::to_string))
+}
+
+fn validate_rerun(value: &str) -> Result<()> {
+    if value != "safe" && value != "never" {
+        anyhow::bail!("invalid rerun '{}': expected 'safe' or 'never'", value);
     }
+    Ok(())
 }
 
 fn build_timer_config(name: &str, entry: &TimerEntry) -> Result<unit::UnitConfig> {
     init::validate_env_from(entry.env_from.as_deref())?;
+    if let Some(val) = entry.rerun.as_deref() {
+        validate_rerun(val)?;
+    }
     let parsed = cron::parse(&entry.schedule)?;
     let resolved_command = init::resolve_command(&entry.command)?;
     let description = entry
@@ -387,12 +406,16 @@ fn build_timer_config(name: &str, entry: &TimerEntry) -> Result<unit::UnitConfig
         original_exec_stop_post,
         on_failure,
         no_notify: entry.no_notify,
+        rerun: entry.rerun.clone(),
         env_from: entry.env_from.clone(),
     })
 }
 
 fn build_service_config(name: &str, entry: &ServiceEntry) -> Result<unit::UnitConfig> {
     init::validate_env_from(entry.env_from.as_deref())?;
+    if let Some(val) = entry.rerun.as_deref() {
+        validate_rerun(val)?;
+    }
     let resolved_command = init::resolve_command(&entry.command)?;
     let description = entry
         .description
@@ -434,6 +457,7 @@ fn build_service_config(name: &str, entry: &ServiceEntry) -> Result<unit::UnitCo
         original_exec_stop_post,
         on_failure,
         no_notify: entry.no_notify,
+        rerun: entry.rerun.clone(),
         env_from: entry.env_from.clone(),
     })
 }
@@ -486,6 +510,7 @@ fn timer_matches(current: &parse_unit::ParsedUnit, desired: &TimerEntry) -> bool
         && current.random_delay == desired.random_delay
         && current.env == desired.env
         && current.no_notify == desired.no_notify
+        && current.rerun == desired.rerun
 }
 
 fn service_matches(current: &parse_unit::ParsedUnit, desired: &ServiceEntry) -> bool {
@@ -508,6 +533,7 @@ fn service_matches(current: &parse_unit::ParsedUnit, desired: &ServiceEntry) -> 
         && current.log_level_max == desired.log_level_max
         && current.env == desired.env
         && current.no_notify == desired.no_notify
+        && current.rerun == desired.rerun
 }
 
 #[cfg(test)]
@@ -636,6 +662,7 @@ workdir = "/home/user/app"
             random_delay: None,
             env: vec![],
             no_notify: false,
+            rerun: None,
             env_from: None,
             template_version: unit::TEMPLATE_VERSION,
         }
@@ -661,6 +688,7 @@ workdir = "/home/user/app"
             random_delay: None,
             env: vec![],
             no_notify: false,
+            rerun: None,
         }
     }
 
@@ -683,6 +711,7 @@ workdir = "/home/user/app"
             log_level_max: None,
             env: vec![],
             no_notify: false,
+            rerun: None,
         }
     }
 
@@ -774,6 +803,7 @@ workdir = "/home/user/app"
             random_delay: p.random_delay.clone(),
             env: p.env.clone(),
             no_notify: p.no_notify,
+            rerun: p.rerun.clone(),
         }
     }
 
@@ -796,6 +826,7 @@ workdir = "/home/user/app"
             log_level_max: p.log_level_max.clone(),
             env: p.env.clone(),
             no_notify: p.no_notify,
+            rerun: p.rerun.clone(),
         }
     }
 
@@ -825,6 +856,7 @@ workdir = "/home/user/app"
             random_delay: Some("5m".to_string()),
             env: vec!["FOO=bar".to_string()],
             no_notify: true,
+            rerun: Some("safe".to_string()),
             env_from: None,
             template_version: unit::TEMPLATE_VERSION,
         }
@@ -852,6 +884,7 @@ workdir = "/home/user/app"
             random_delay: None,
             env: vec!["FOO=bar".to_string()],
             no_notify: true,
+            rerun: Some("safe".to_string()),
             env_from: None,
             template_version: unit::TEMPLATE_VERSION,
         }
@@ -990,6 +1023,13 @@ workdir = "/home/user/app"
                     ..base.clone()
                 },
             ),
+            (
+                "rerun",
+                TimerEntry {
+                    rerun: Some("never".into()),
+                    ..base.clone()
+                },
+            ),
         ];
 
         for (field, mutated) in &mutations {
@@ -1105,6 +1145,13 @@ workdir = "/home/user/app"
                     ..base.clone()
                 },
             ),
+            (
+                "rerun",
+                ServiceEntry {
+                    rerun: Some("never".into()),
+                    ..base.clone()
+                },
+            ),
         ];
 
         for (field, mutated) in &mutations {
@@ -1147,6 +1194,7 @@ workdir = "/home/user/app"
             original_exec_stop_post: None,
             on_failure: Some("sdtab-notify@%n.service".to_string()),
             no_notify: false,
+            rerun: Some("safe".to_string()),
             env_from: None,
         }
     }
@@ -1177,6 +1225,7 @@ workdir = "/home/user/app"
             original_exec_stop_post: None,
             on_failure: Some("sdtab-notify@%n.service".to_string()),
             no_notify: false,
+            rerun: Some("never".to_string()),
             env_from: None,
         }
     }
@@ -1217,6 +1266,7 @@ workdir = "/home/user/app"
         assert_eq!(parsed.random_delay, config.random_delay, "random_delay");
         assert_eq!(parsed.env, config.env, "env");
         assert_eq!(parsed.no_notify, config.no_notify, "no_notify");
+        assert_eq!(parsed.rerun, config.rerun, "rerun");
     }
 
     #[test]
@@ -1279,5 +1329,34 @@ workdir = "/home/user/app"
         assert_eq!(parsed.log_level_max, config.log_level_max, "log_level_max");
         assert_eq!(parsed.env, config.env, "env");
         assert_eq!(parsed.no_notify, config.no_notify, "no_notify");
+        assert_eq!(parsed.rerun, config.rerun, "rerun");
+    }
+
+    #[test]
+    fn test_validate_rerun_rejects_unknown_values() {
+        assert!(validate_rerun("safe").is_ok());
+        assert!(validate_rerun("never").is_ok());
+        assert!(validate_rerun("always").is_err());
+        assert!(validate_rerun("").is_err());
+    }
+
+    #[test]
+    fn test_rerun_change_detected_but_does_not_restart_service() {
+        let current = make_full_parsed_service();
+        let base = service_entry_from_parsed(&current);
+        let desired = ServiceEntry {
+            rerun: Some("never".into()),
+            ..base
+        };
+        assert!(!service_matches(&current, &desired));
+        assert!(!service_needs_restart(&current, &desired));
+
+        let timer_current = make_full_parsed_timer();
+        let timer_base = timer_entry_from_parsed(&timer_current);
+        let timer_desired = TimerEntry {
+            rerun: Some("never".into()),
+            ..timer_base
+        };
+        assert!(!timer_matches(&timer_current, &timer_desired));
     }
 }

@@ -55,6 +55,8 @@ pub struct UnitConfig {
     pub original_exec_stop_post: Option<String>,
     pub on_failure: Option<String>,
     pub no_notify: bool,
+    /// Auto-rerun policy for failed runs ("safe" | "never").
+    pub rerun: Option<String>,
 }
 
 pub fn generate_service(config: &UnitConfig) -> String {
@@ -82,6 +84,10 @@ pub fn generate_service(config: &UnitConfig) -> String {
     } else {
         ""
     };
+    let rerun_meta = match &config.rerun {
+        Some(val) => format!("# sdtab:rerun={}\n", val),
+        None => String::new(),
+    };
     let on_failure_line = match &config.on_failure {
         Some(target) => format!("OnFailure={}\n", target),
         None => String::new(),
@@ -100,6 +106,7 @@ pub fn generate_service(config: &UnitConfig) -> String {
          {exec_stop_post_meta}\
          {env_from_meta}\
          {no_notify_meta}\
+         {rerun_meta}\
          [Unit]\n\
          Description=[sdtab] {name}: {desc}\n\
          {on_failure_line}\
@@ -119,6 +126,7 @@ pub fn generate_service(config: &UnitConfig) -> String {
         exec_stop_post_meta = exec_stop_post_meta,
         env_from_meta = env_from_meta,
         no_notify_meta = no_notify_meta,
+        rerun_meta = rerun_meta,
         name = config.name,
         desc = config.description,
         on_failure_line = on_failure_line,
@@ -154,6 +162,10 @@ pub fn generate_daemon_service(config: &UnitConfig) -> String {
     } else {
         ""
     };
+    let rerun_meta = match &config.rerun {
+        Some(val) => format!("# sdtab:rerun={}\n", val),
+        None => String::new(),
+    };
     let on_failure_line = match &config.on_failure {
         Some(target) => format!("OnFailure={}\n", target),
         None => String::new(),
@@ -177,6 +189,7 @@ pub fn generate_daemon_service(config: &UnitConfig) -> String {
          {exec_stop_post_meta}\
          {env_from_meta}\
          {no_notify_meta}\
+         {rerun_meta}\
          [Unit]\n\
          Description=[sdtab] {name}: {desc}\n\
          {on_failure_line}\
@@ -204,6 +217,7 @@ pub fn generate_daemon_service(config: &UnitConfig) -> String {
         exec_stop_post_meta = exec_stop_post_meta,
         env_from_meta = env_from_meta,
         no_notify_meta = no_notify_meta,
+        rerun_meta = rerun_meta,
         name = config.name,
         desc = config.description,
         on_failure_line = on_failure_line,
@@ -764,5 +778,59 @@ mod tests {
         let service = generate_service(&config);
         assert!(!service.contains("# sdtab:env-from="));
         assert!(service.contains("ExecStart=echo hello"));
+    }
+
+    #[test]
+    fn test_timer_rerun_metadata() {
+        let config = UnitConfig {
+            name: "report".to_string(),
+            command: "echo hi".to_string(),
+            workdir: "/home/user".to_string(),
+            description: "report".to_string(),
+            cron_expr: Some("0 9 * * *".to_string()),
+            schedule: Some(CronSchedule {
+                on_calendar: Some("*-*-* 09:00:00".to_string()),
+                ..Default::default()
+            }),
+            rerun: Some("safe".to_string()),
+            ..Default::default()
+        };
+
+        let service = generate_service(&config);
+        assert!(service.contains("# sdtab:rerun=safe"));
+    }
+
+    #[test]
+    fn test_daemon_rerun_metadata() {
+        let config = UnitConfig {
+            name: "bot".to_string(),
+            command: "python bot.py".to_string(),
+            workdir: "/home/user".to_string(),
+            description: "python bot.py".to_string(),
+            rerun: Some("never".to_string()),
+            ..Default::default()
+        };
+
+        let service = generate_daemon_service(&config);
+        assert!(service.contains("# sdtab:rerun=never"));
+    }
+
+    #[test]
+    fn test_no_rerun_metadata_when_unset() {
+        let config = UnitConfig {
+            name: "plain".to_string(),
+            command: "echo hello".to_string(),
+            workdir: "/home/user".to_string(),
+            description: "plain".to_string(),
+            cron_expr: Some("@daily".to_string()),
+            schedule: Some(CronSchedule {
+                on_calendar: Some("*-*-* 00:00:00".to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+
+        assert!(!generate_service(&config).contains("# sdtab:rerun="));
+        assert!(!generate_daemon_service(&config).contains("# sdtab:rerun="));
     }
 }

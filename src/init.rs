@@ -32,8 +32,13 @@ pub fn write_private_file(path: &str, content: &str) -> Result<()> {
 pub fn run(
     slack_webhook: Option<&str>,
     slack_mention: Option<&str>,
+    on_failure_command: Option<&str>,
     install_skill: bool,
 ) -> Result<()> {
+    if let Some(cmd) = on_failure_command {
+        config::validate_on_failure_command(cmd)?;
+    }
+
     // 1. Enable linger for the current user
     let user = std::env::var("USER").context("Could not determine current user")?;
     println!("Enabling linger for user '{}'...", user);
@@ -70,9 +75,9 @@ pub fn run(
         println!("Exists: {}", env_path);
     }
 
-    // 4. Set up Slack failure notification if webhook or mention provided
-    if slack_webhook.is_some() || slack_mention.is_some() {
-        setup_notify(slack_webhook, slack_mention)?;
+    // 4. Set up failure notification if webhook, mention, or command provided
+    if slack_webhook.is_some() || slack_mention.is_some() || on_failure_command.is_some() {
+        setup_notify(slack_webhook, slack_mention, on_failure_command)?;
     }
 
     // 5. Optionally install Claude Code skill file
@@ -88,14 +93,13 @@ pub fn run(
     Ok(())
 }
 
-fn setup_notify(webhook: Option<&str>, mention: Option<&str>) -> Result<()> {
-    // Notification template requires jq for safe JSON construction
-    if Command::new("which")
-        .arg("jq")
-        .output()
-        .map_or(true, |o| !o.status.success())
-    {
-        bail!("jq is required for Slack notifications. Install it with your package manager (e.g., sudo apt install jq / sudo yum install jq)");
+fn setup_notify(
+    webhook: Option<&str>,
+    mention: Option<&str>,
+    on_failure_command: Option<&str>,
+) -> Result<()> {
+    if let Some(cmd) = on_failure_command {
+        config::validate_on_failure_command(cmd)?;
     }
 
     // Load existing config and update
@@ -117,20 +121,34 @@ fn setup_notify(webhook: Option<&str>, mention: Option<&str>) -> Result<()> {
         }
         cfg.notify.slack_mention = Some(mention.to_string());
     }
+    if let Some(cmd) = on_failure_command {
+        cfg.notify.on_failure_command = Some(cmd.to_string());
+    }
+
+    // Slack webhook path builds JSON with jq and requires a webhook URL.
+    if cfg.notify.on_failure_command.is_none() {
+        if Command::new("which")
+            .arg("jq")
+            .output()
+            .map_or(true, |o| !o.status.success())
+        {
+            bail!("jq is required for Slack notifications. Install it with your package manager (e.g., sudo apt install jq / sudo yum install jq)");
+        }
+        if cfg.notify.slack_webhook.is_none() {
+            bail!("Slack webhook URL is required. Use --slack-webhook to set it.");
+        }
+    }
+
     config::save(&cfg)?;
     println!("Saved: {}", config::config_path()?);
 
-    let webhook = cfg
-        .notify
-        .slack_webhook
-        .as_deref()
-        .context("Slack webhook URL is required. Use --slack-webhook to set it.")?;
-
-    // Write notify.env
-    let notify_env_path = notify_env_path()?;
-    let content = format!("SDTAB_SLACK_WEBHOOK={}\n", webhook);
-    write_private_file(&notify_env_path, &content)?;
-    println!("Created: {}", notify_env_path);
+    // Write notify.env when a webhook is configured
+    if let Some(webhook) = cfg.notify.slack_webhook.as_deref() {
+        let notify_env_path = notify_env_path()?;
+        let content = format!("SDTAB_SLACK_WEBHOOK={}\n", webhook);
+        write_private_file(&notify_env_path, &content)?;
+        println!("Created: {}", notify_env_path);
+    }
 
     // Build notification message
     let mention_prefix = match &cfg.notify.slack_mention {
@@ -140,31 +158,62 @@ fn setup_notify(webhook: Option<&str>, mention: Option<&str>) -> Result<()> {
     };
 
     // Generate template unit sdtab-notify@.service
-    // Uses Environment= for systemd specifiers (%i, %H) to avoid shell injection,
-    // and jq for safe JSON construction (handles special chars in hostname etc.)
     let unit_dir = unit_dir()?;
     let template_path = format!("{}/sdtab-notify@.service", unit_dir);
-    let template = format!(
-        "[Unit]\n\
-         Description=[sdtab] Failure notification for %i\n\
-         \n\
-         [Service]\n\
-         Type=oneshot\n\
-         Environment=\"SDTAB_UNIT=%i\" \"SDTAB_HOST=%H\" \"SDTAB_MENTION={mention_prefix}\"\n\
-         ExecStart=/bin/sh -c 'printf \"%%s\" \
-         \"$SDTAB_MENTION[sdtab] $SDTAB_UNIT failed on $SDTAB_HOST\" \
-         | jq -Rs \"{{text:.}}\" \
-         | curl -sS --fail -X POST -H \"Content-Type: application/json\" -d @- \
-         \"$SDTAB_SLACK_WEBHOOK\"'\n\
-         EnvironmentFile={env_path}\n",
-        mention_prefix = mention_prefix,
-        env_path = notify_env_path
+    let notify_env_path = notify_env_path()?;
+    let template = render_notify_template(
+        &mention_prefix,
+        cfg.notify.on_failure_command.as_deref(),
+        &notify_env_path,
     );
     fs::write(&template_path, &template)
         .with_context(|| format!("Failed to write {}", template_path))?;
     println!("Created: {}", template_path);
 
     Ok(())
+}
+
+/// Render the `sdtab-notify@.service` template.
+/// With `on_failure_command`, ExecStart runs that command directly and
+/// EnvironmentFile is optional (`-` prefix). Without it, the legacy Slack
+/// webhook pipeline via jq + curl is emitted.
+pub fn render_notify_template(
+    mention_prefix: &str,
+    on_failure_command: Option<&str>,
+    notify_env_path: &str,
+) -> String {
+    if let Some(command) = on_failure_command {
+        format!(
+            "[Unit]\n\
+             Description=[sdtab] Failure notification for %i\n\
+             \n\
+             [Service]\n\
+             Type=oneshot\n\
+             Environment=\"SDTAB_UNIT=%i\" \"SDTAB_HOST=%H\" \"SDTAB_MENTION={mention_prefix}\"\n\
+             ExecStart={command}\n\
+             EnvironmentFile=-{env_path}\n",
+            mention_prefix = mention_prefix,
+            command = command,
+            env_path = notify_env_path
+        )
+    } else {
+        format!(
+            "[Unit]\n\
+             Description=[sdtab] Failure notification for %i\n\
+             \n\
+             [Service]\n\
+             Type=oneshot\n\
+             Environment=\"SDTAB_UNIT=%i\" \"SDTAB_HOST=%H\" \"SDTAB_MENTION={mention_prefix}\"\n\
+             ExecStart=/bin/sh -c 'printf \"%%s\" \
+             \"$SDTAB_MENTION[sdtab] $SDTAB_UNIT failed on $SDTAB_HOST\" \
+             | jq -Rs \"{{text:.}}\" \
+             | curl -sS --fail -X POST -H \"Content-Type: application/json\" -d @- \
+             \"$SDTAB_SLACK_WEBHOOK\"'\n\
+             EnvironmentFile={env_path}\n",
+            mention_prefix = mention_prefix,
+            env_path = notify_env_path
+        )
+    }
 }
 
 pub fn notify_env_path() -> Result<String> {
@@ -319,4 +368,35 @@ pub fn resolve_optional_exec(raw: &Option<String>) -> Result<(Option<String>, Op
         None
     };
     Ok((Some(resolved), original))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn notify_template_uses_custom_command() {
+        let template = render_notify_template(
+            "<@U0123456789> ",
+            Some("/usr/local/bin/notify.sh"),
+            "/home/user/.config/sdtab/notify.env",
+        );
+        assert!(template.contains("ExecStart=/usr/local/bin/notify.sh"));
+        assert!(!template.contains("curl"));
+        assert!(!template.contains("jq"));
+        assert!(template.contains(
+            "Environment=\"SDTAB_UNIT=%i\" \"SDTAB_HOST=%H\" \"SDTAB_MENTION=<@U0123456789> \""
+        ));
+        assert!(template.contains("EnvironmentFile=-/home/user/.config/sdtab/notify.env"));
+    }
+
+    #[test]
+    fn notify_template_keeps_curl_when_command_unset() {
+        let template = render_notify_template("", None, "/home/user/.config/sdtab/notify.env");
+        assert!(template.contains("ExecStart=/bin/sh -c"));
+        assert!(template.contains("curl -sS --fail"));
+        assert!(template.contains("jq -Rs"));
+        assert!(template.contains("EnvironmentFile=/home/user/.config/sdtab/notify.env\n"));
+        assert!(!template.contains("EnvironmentFile=-/home/user/.config/sdtab/notify.env"));
+    }
 }

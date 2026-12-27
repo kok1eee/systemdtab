@@ -108,7 +108,7 @@ sdtab apply Sdtabfile.toml
 
 | Command | Description |
 |---------|-------------|
-| `sdtab init [--slack-webhook URL] [--slack-mention USER_ID]` | Enable linger, create directories, set up notifications |
+| `sdtab init [--slack-webhook URL] [--slack-mention USER_ID] [--on-failure-command PATH]` | Enable linger, create directories, set up notifications |
 | `sdtab add "<schedule>" "<command>" [--dry-run]` | Add a timer |
 | `sdtab add "@service" "<command>" [--dry-run]` | Add a long-running service |
 | `sdtab list [--json] [--sort time\|name]` | List all managed timers and services (default: sorted by next run time) |
@@ -197,6 +197,14 @@ sdtab init --slack-webhook "https://hooks.slack.com/services/T.../B.../xxx" --sl
 
 This creates a template unit `sdtab-notify@.service` and adds `OnFailure=sdtab-notify@%n.service` to all subsequently created units. When a timer or service fails, systemd triggers the notification unit, which sends a message to Slack via `curl`.
 
+To run your own command on failure instead of the Slack curl template, pass an absolute path (no whitespace, newline, `%`, or `$`):
+
+```bash
+sdtab init --on-failure-command /usr/local/bin/notify.sh
+```
+
+The command receives `SDTAB_UNIT=%i`, `SDTAB_HOST=%H`, and `SDTAB_MENTION=...`; `EnvironmentFile` is optional (`-`). A command alone (without a webhook) is sufficient to enable `OnFailure=`.
+
 To opt out of notifications for a specific unit:
 
 ```bash
@@ -223,6 +231,7 @@ schedule = "0 3 * * *"
 command = "./backup.sh"
 workdir = "/home/user/project"
 memory_max = "512M"
+rerun = "safe"
 
 [services.web]
 command = "node dist/index.js"
@@ -230,7 +239,10 @@ workdir = "/home/user/app"
 description = "Web Server"
 restart = "on-failure"
 env_file = "/home/user/.env"
+rerun = "never"
 ```
+
+`rerun = "safe" | "never"` records whether a failed unit may be auto-rerun; sdtab stores it in `# sdtab:rerun=<value>` and round-trips it through export/apply. Any other value is rejected by `sdtab apply` (even with `--dry-run`). Changing `rerun` rewrites the unit file but does not restart a running service.
 
 Use `sdtab apply Sdtabfile.toml` to recreate all units from this file. Add `--prune` to remove sdtab-managed units not in the file.
 
@@ -305,7 +317,7 @@ Metadata is stored as comments in the service file (`# sdtab:type=`, `# sdtab:cr
 
 ## Testing
 
-The cron parser, unit file generation, and TOML serialization are covered by 93 unit tests:
+The cron parser, unit file generation, and TOML serialization are covered by 146 unit tests:
 
 ```bash
 cargo test

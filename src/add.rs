@@ -196,6 +196,7 @@ fn run_timer(opts: AddOptions, parsed: cron::CronSchedule, sync: bool) -> Result
         original_exec_stop_post,
         on_failure,
         no_notify,
+        rerun: None,
         env_from: opts.env_from,
     };
 
@@ -344,6 +345,7 @@ fn run_service(opts: AddOptions, sync: bool) -> Result<()> {
         original_exec_stop_post,
         on_failure,
         no_notify,
+        rerun: None,
         env_from: opts.env_from,
     };
 
@@ -396,11 +398,7 @@ fn resolve_on_failure(no_notify: bool) -> Result<Option<String>> {
         return Ok(None);
     }
     let cfg = config::load()?;
-    if cfg.notify.slack_webhook.is_some() {
-        Ok(Some("sdtab-notify@%n.service".to_string()))
-    } else {
-        Ok(None)
-    }
+    Ok(cfg.notify.on_failure_target().map(str::to_string))
 }
 
 fn resolve_workdir(workdir: Option<String>) -> Result<String> {

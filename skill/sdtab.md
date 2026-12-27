@@ -27,6 +27,7 @@ $ARGUMENTS でサブコマンドを指定。省略時は一覧表示。
 - `/sdtab status` → 全タイマー・サービスの状態確認
 - `/sdtab export` → 現在の設定を TOML 出力
 - `/sdtab apply Sdtabfile.toml` → TOML から一括反映
+- `sdtab init --on-failure-command /abs/path` → 失敗時に Slack curl の代わりに任意コマンドを実行（絶対パス 1 つ、空白・改行・`%`・`$` 不可）
 
 ## 実行手順
 
@@ -166,6 +167,8 @@ sdtab apply <file> --prune    # ファイルにないユニットも削除
 ```
 
 差分表示の記号: `+` 追加, `~` 変更, `=` 変更なし, `-` 削除
+
+TOML の `rerun = "safe" | "never"` は失敗ユニットの自動再実行可否を表し、unit の `# sdtab:rerun=<値>` として往復する。それ以外の値は `apply` が拒否する（`--dry-run` でも拒否）。
 
 ## スケジュール式の参考
 

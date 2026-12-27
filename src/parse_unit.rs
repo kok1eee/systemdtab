@@ -42,6 +42,8 @@ pub struct ParsedUnit {
     pub random_delay: Option<String>,
     pub env: Vec<String>,
     pub no_notify: bool,
+    /// Auto-rerun policy for failed runs ("safe" | "never").
+    pub rerun: Option<String>,
     /// Env-injection tool wrapping ExecStart (e.g. "ssmm").
     pub env_from: Option<String>,
     /// Template version the service file was generated with.
@@ -156,6 +158,7 @@ pub fn parse_service_file(
     let mut log_level_max = None;
     let mut env = Vec::new();
     let mut no_notify = false;
+    let mut rerun = None;
     let mut env_from = None;
     // Units without `# sdtab:template_version=` are pre-versioning (implicit v1).
     let mut template_version: u32 = 1;
@@ -186,6 +189,9 @@ pub fn parse_service_file(
         }
         if line == "# sdtab:no-notify=true" {
             no_notify = true;
+        }
+        if let Some(val) = line.strip_prefix("# sdtab:rerun=") {
+            rerun = Some(val.to_string());
         }
         if let Some(val) = line.strip_prefix("# sdtab:env-from=") {
             env_from = Some(val.to_string());
@@ -310,6 +316,7 @@ pub fn parse_service_file(
         random_delay,
         env,
         no_notify,
+        rerun,
         template_version,
     }
 }
@@ -636,5 +643,61 @@ WorkingDirectory=/home/user
 
         let parsed = parse_service_file("task", service, None, "");
         assert!(!parsed.no_notify);
+    }
+
+    #[test]
+    fn parse_rerun_metadata_timer() {
+        let service = "\
+# sdtab:type=timer
+# sdtab:cron=0 9 * * *
+# sdtab:rerun=safe
+[Unit]
+Description=[sdtab] task: echo hello
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/echo hello
+WorkingDirectory=/home/user
+";
+
+        let parsed = parse_service_file("task", service, None, "");
+        assert_eq!(parsed.rerun.as_deref(), Some("safe"));
+    }
+
+    #[test]
+    fn parse_rerun_metadata_service() {
+        let service = "\
+# sdtab:type=service
+# sdtab:restart=always
+# sdtab:rerun=never
+[Unit]
+Description=[sdtab] bot: python bot.py
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python bot.py
+WorkingDirectory=/home/user
+";
+
+        let parsed = parse_service_file("bot", service, None, "");
+        assert_eq!(parsed.rerun.as_deref(), Some("never"));
+    }
+
+    #[test]
+    fn parse_rerun_metadata_absent() {
+        let service = "\
+# sdtab:type=timer
+# sdtab:cron=0 9 * * *
+[Unit]
+Description=[sdtab] task: echo hello
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/echo hello
+WorkingDirectory=/home/user
+";
+
+        let parsed = parse_service_file("task", service, None, "");
+        assert!(parsed.rerun.is_none());
     }
 }

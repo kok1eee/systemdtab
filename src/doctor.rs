@@ -71,14 +71,19 @@ pub fn run() -> Result<()> {
         );
     }
 
-    if let Some(ref _url) = cfg.notify.slack_webhook {
-        ok_line("slack webhook: configured", color);
+    if cfg.notify.on_failure_target().is_some() {
+        if cfg.notify.slack_webhook.is_some() {
+            ok_line("slack webhook: configured", color);
+        }
+        if let Some(ref cmd) = cfg.notify.on_failure_command {
+            ok_line(&format!("on-failure command: {}", cmd), color);
+        }
         let template = format!("{}/sdtab-notify@.service", unit_dir);
         if Path::new(&template).exists() {
             ok_line("notify template sdtab-notify@.service present", color);
         } else {
             warn_line(
-                "webhook configured but sdtab-notify@.service is missing — re-run `sdtab init`",
+                "notifications configured but sdtab-notify@.service is missing — re-run `sdtab init`",
                 color,
             );
             warnings += 1;

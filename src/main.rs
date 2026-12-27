@@ -53,6 +53,9 @@ enum Commands {
         /// Slack user/group ID to mention in notifications (e.g., U0123456789)
         #[arg(long)]
         slack_mention: Option<String>,
+        /// Absolute path to a command to run on failure (replaces the Slack curl template)
+        #[arg(long)]
+        on_failure_command: Option<String>,
         /// Install the optional Claude Code command file (~/.claude/commands/sdtab.md)
         #[arg(long)]
         install_skill: bool,
@@ -208,10 +211,12 @@ fn run() -> Result<()> {
         Commands::Init {
             slack_webhook,
             slack_mention,
+            on_failure_command,
             install_skill,
         } => init::run(
             slack_webhook.as_deref(),
             slack_mention.as_deref(),
+            on_failure_command.as_deref(),
             install_skill,
         )?,
         Commands::Add(opts) => add::run(opts)?,
