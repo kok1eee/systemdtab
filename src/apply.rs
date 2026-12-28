@@ -20,7 +20,7 @@ struct DiffEntry {
     status: DiffStatus,
 }
 
-pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
+pub fn run(file: &str, prune: bool, dry_run: bool, drop_notify: bool) -> Result<()> {
     let toml_content =
         fs::read_to_string(file).with_context(|| format!("Failed to read {}", file))?;
     let sdtabfile: Sdtabfile =
@@ -58,6 +58,7 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
     let mut diff_entries: Vec<DiffEntry> = Vec::new();
     let mut desired_names: HashSet<String> = HashSet::new();
     let cfg = config::load()?;
+    let notify_configured = cfg.notify.on_failure_target().is_some();
 
     // Process timers
     for (name, entry) in &sdtabfile.timers {
@@ -123,6 +124,28 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
         });
     }
 
+    // Units whose existing OnFailure= would be silently dropped because no
+    // notification is configured and the entry does not set no_notify.
+    let notify_candidates: Vec<NotifyCandidate<'_>> = sdtabfile
+        .timers
+        .iter()
+        .filter_map(|(name, entry)| {
+            current_map.get(name).map(|current| NotifyCandidate {
+                name: name.as_str(),
+                has_on_failure: current.has_on_failure,
+                no_notify: entry.no_notify,
+            })
+        })
+        .chain(sdtabfile.services.iter().filter_map(|(name, entry)| {
+            current_map.get(name).map(|current| NotifyCandidate {
+                name: name.as_str(),
+                has_on_failure: current.has_on_failure,
+                no_notify: entry.no_notify,
+            })
+        }))
+        .collect();
+    let losing_notify = units_losing_notification(&notify_candidates, notify_configured);
+
     // Find units to prune
     for unit in &current_units {
         if !desired_names.contains(&unit.name) {
@@ -187,7 +210,14 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
             "Dry run: {} to add, {} to update, {} unchanged, {} to remove",
             added, changed, unchanged, removed
         );
+        if !losing_notify.is_empty() {
+            eprintln!("Warning: {}", notify_drop_message(&losing_notify));
+        }
         return Ok(());
+    }
+
+    if !losing_notify.is_empty() && !drop_notify {
+        anyhow::bail!("refusing to apply: {}", notify_drop_message(&losing_notify));
     }
 
     if added == 0 && changed == 0 && removed == 0 {
@@ -310,6 +340,9 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
         "Applied: {} added, {} updated, {} unchanged, {} removed",
         added, changed, unchanged, removed
     );
+    if drop_notify && !losing_notify.is_empty() {
+        println!("Dropped OnFailure from {} unit(s).", losing_notify.len());
+    }
 
     Ok(())
 }
@@ -365,6 +398,47 @@ fn resolve_on_failure(no_notify: bool) -> Result<Option<String>> {
 /// Whether apply expects an `OnFailure=` line for this unit.
 fn on_failure_expected(cfg: &config::Config, no_notify: bool) -> bool {
     !no_notify && cfg.notify.on_failure_target().is_some()
+}
+
+struct NotifyCandidate<'a> {
+    name: &'a str,
+    has_on_failure: bool,
+    no_notify: bool,
+}
+
+/// Units whose existing `OnFailure=` would be removed by apply because no
+/// notification is configured and the entry does not opt out with
+/// `no_notify = true`.
+fn units_losing_notification(
+    candidates: &[NotifyCandidate<'_>],
+    notify_configured: bool,
+) -> Vec<String> {
+    if notify_configured {
+        return Vec::new();
+    }
+    candidates
+        .iter()
+        .filter(|c| c.has_on_failure && !c.no_notify)
+        .map(|c| c.name.to_string())
+        .collect()
+}
+
+fn notify_drop_message(units: &[String]) -> String {
+    const MAX_LISTED: usize = 10;
+    let mut msg = format!(
+        "{} unit(s) would lose failure notification (OnFailure=) because no notification is configured:",
+        units.len()
+    );
+    for name in units.iter().take(MAX_LISTED) {
+        msg.push_str(&format!("\n  {}", name));
+    }
+    if units.len() > MAX_LISTED {
+        msg.push_str(&format!("\n  ... and {} more", units.len() - MAX_LISTED));
+    }
+    msg.push_str(
+        "\nConfigure notifications with `sdtab init --on-failure-command <path>` (or `sdtab init --slack-webhook <url>`), or pass --drop-notify to remove OnFailure= from these units.",
+    );
+    msg
 }
 
 fn on_failure_matches(current_has: bool, expected: bool) -> bool {
@@ -1422,5 +1496,83 @@ workdir = "/home/user/app"
     fn test_on_failure_present_when_notify_enabled_matches() {
         let cfg = make_notify_config(true);
         assert!(on_failure_matches(true, on_failure_expected(&cfg, false)));
+    }
+
+    #[test]
+    fn test_units_losing_notification_only_for_missing_config_with_existing_onfailure() {
+        let mut dropping_cases = 0;
+        for &has_on_failure in &[false, true] {
+            for &no_notify in &[false, true] {
+                for &notify_configured in &[false, true] {
+                    let candidates = [NotifyCandidate {
+                        name: "u",
+                        has_on_failure,
+                        no_notify,
+                    }];
+                    let result = units_losing_notification(&candidates, notify_configured);
+                    let should_drop = has_on_failure && !no_notify && !notify_configured;
+                    assert_eq!(
+                        result,
+                        if should_drop {
+                            vec!["u".to_string()]
+                        } else {
+                            vec![]
+                        },
+                        "has_on_failure={} no_notify={} notify_configured={}",
+                        has_on_failure,
+                        no_notify,
+                        notify_configured
+                    );
+                    if should_drop {
+                        dropping_cases += 1;
+                    }
+                }
+            }
+        }
+        assert_eq!(dropping_cases, 1);
+    }
+
+    #[test]
+    fn test_units_losing_notification_returns_all_matching_names() {
+        let candidates = [
+            NotifyCandidate {
+                name: "drop-timer",
+                has_on_failure: true,
+                no_notify: false,
+            },
+            NotifyCandidate {
+                name: "keep-no-notify",
+                has_on_failure: true,
+                no_notify: true,
+            },
+            NotifyCandidate {
+                name: "keep-no-onfailure",
+                has_on_failure: false,
+                no_notify: false,
+            },
+            NotifyCandidate {
+                name: "drop-service",
+                has_on_failure: true,
+                no_notify: false,
+            },
+        ];
+        assert_eq!(
+            units_losing_notification(&candidates, false),
+            vec!["drop-timer".to_string(), "drop-service".to_string()]
+        );
+        assert!(units_losing_notification(&candidates, true).is_empty());
+    }
+
+    #[test]
+    fn test_notify_drop_message_limits_listed_units() {
+        let units: Vec<String> = (1..=12).map(|i| format!("unit-{}", i)).collect();
+        let msg = notify_drop_message(&units);
+        assert!(msg.contains("12 unit(s)"));
+        assert!(msg.contains("unit-10"));
+        assert!(!msg.contains("unit-11"));
+        assert!(msg.contains("... and 2 more"));
+        assert!(msg.contains("no notification is configured"));
+        assert!(msg.contains("sdtab init --on-failure-command <path>"));
+        assert!(msg.contains("--drop-notify"));
     }
 }

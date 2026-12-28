@@ -53,6 +53,7 @@ _sdtab() {
             _arguments \
                 '--prune[Remove units not in the file]' \
                 '--dry-run[Show changes without applying]' \
+                '--drop-notify[Remove OnFailure= even when no notification is configured]' \
                 '*:file:_files -g "*.toml"'
             ;;
         export)

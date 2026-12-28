@@ -122,7 +122,7 @@ sdtab apply Sdtabfile.toml
 | `sdtab disable <name>` | Disable (keep files) |
 | `sdtab remove <name>` | Stop, disable, and remove unit files |
 | `sdtab export [-o <file>]` | Export config as TOML |
-| `sdtab apply <file> [--prune] [--dry-run]` | Apply config from TOML |
+| `sdtab apply <file> [--prune] [--dry-run] [--drop-notify]` | Apply config from TOML |
 | `sdtab doctor` | Run health checks (linger, unit dir, systemctl, config, failed units) |
 | `sdtab oomd setup [--dry-run]` | Set up global systemd-oomd policy (oomd.conf thresholds, slice kill drop-ins, enable, runtime apply) |
 | `sdtab completions {bash\|zsh\|fish}` | Print shell completion script (dynamic unit-name completion) |
@@ -221,6 +221,14 @@ workdir = "/home/user"
 no_notify = true
 ```
 
+If an existing unit has `OnFailure=sdtab-notify@%n.service` but no notification is configured (neither `slack_webhook` nor `on_failure_command` is set, e.g. the config file was removed or `sdtab apply` runs as another user), `sdtab apply` will not silently strip the notification. Units that would lose their notification are those with `OnFailure=` present, whose Sdtabfile entry does not set `no_notify = true`, when no notification is configured:
+
+- `sdtab apply --dry-run` prints the diff and summary as usual, and adds a warning on stderr listing the affected units (first 10, then `... and N more`), the reason (`no notification is configured`), and how to fix it.
+- `sdtab apply` without `--drop-notify` exits with an error before writing any unit files or calling `systemctl`; `pending_apply` is left untouched.
+- `sdtab apply --drop-notify` proceeds and removes `OnFailure=` from those units, printing how many units were changed.
+
+To keep notifications enabled instead, configure them with `sdtab init --on-failure-command <path>` (or `sdtab init --slack-webhook <url>`) before running `sdtab apply`.
+
 ## Export Format
 
 `sdtab export` produces a TOML file:
@@ -246,7 +254,15 @@ rerun = "never"
 
 Use `sdtab apply Sdtabfile.toml` to recreate all units from this file. Add `--prune` to remove sdtab-managed units not in the file.
 
-Without `# sdtab:command=` metadata, `sdtab export` shortens an absolute ExecStart to its binary name only when the first match on the global env PATH resolves back to the same absolute path. `sdtab apply` treats a mismatch between the unit's `OnFailure=` line and the expected notification setting (webhook/command enabled and `no_notify` not set) as a change and rewrites the unit file (daemon-reload only; no restart).
+### Apply Options
+
+| Option | Description |
+|--------|-------------|
+| `--prune` | Remove sdtab-managed units not in the file |
+| `--dry-run` | Show changes without applying; warns if any unit would lose `OnFailure=` because no notification is configured |
+| `--drop-notify` | Allow removing `OnFailure=` from units when no notification is configured |
+
+Without `# sdtab:command=` metadata, `sdtab export` shortens an absolute ExecStart to its binary name only when the first match on the global env PATH resolves back to the same absolute path. `sdtab apply` treats a mismatch between the unit's `OnFailure=` line and the expected notification setting (webhook/command enabled and `no_notify` not set) as a change and rewrites the unit file (daemon-reload only; no restart). When no notification is configured, existing `OnFailure=` lines are only removed with `--drop-notify` (see [Failure Notifications](#failure-notifications)).
 
 ## Shell Completion
 

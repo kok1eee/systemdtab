@@ -56,6 +56,7 @@ complete -c sdtab -n '__sdtab_using_command completions' -f -a 'bash zsh fish'
 # apply
 complete -c sdtab -n '__sdtab_using_command apply' -l prune -d 'Remove units not in file'
 complete -c sdtab -n '__sdtab_using_command apply' -l dry-run -d 'Show changes without applying'
+complete -c sdtab -n '__sdtab_using_command apply' -l drop-notify -d 'Remove OnFailure= even when no notification is configured'
 
 # export
 complete -c sdtab -n '__sdtab_using_command export' -s o -l output -d 'Output file' -r

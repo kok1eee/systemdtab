@@ -1,6 +1,6 @@
 [package]
 name = "systemdtab"
-version = "0.3.6"
+version = "0.3.7"
 edition = "2021"
 description = "Manage systemd timers and services like crontab"
 license = "MIT"

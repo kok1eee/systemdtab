@@ -30,7 +30,7 @@ _sdtab() {
         apply|export)
             if [[ "$cur" == -* ]]; then
                 case "$cmd" in
-                    apply) COMPREPLY=($(compgen -W "--prune --dry-run" -- "$cur")) ;;
+                    apply) COMPREPLY=($(compgen -W "--prune --dry-run --drop-notify" -- "$cur")) ;;
                     export) COMPREPLY=($(compgen -W "-o --output" -- "$cur")) ;;
                 esac
                 return

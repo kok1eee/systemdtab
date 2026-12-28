@@ -20,7 +20,7 @@ systemd timer と常駐サービスを crontab のように簡単に管理する
 | `sdtab disable <name>` | タイマー・サービス一時停止（ファイル保持） |
 | `sdtab remove <name>` | タイマー・サービス削除 |
 | `sdtab export [-o <file>]` | 現在の設定を TOML で出力（`# sdtab:command=` が無い ExecStart はグローバル env の PATH で同じ絶対パスに戻せるときだけバイナリ名に縮める） |
-| `sdtab apply <file> [--prune] [--dry-run]` | TOML から一括反映（`OnFailure=` の有無が通知設定とずれていれば変更として書き直す。再起動は不要） |
+| `sdtab apply <file> [--prune] [--dry-run] [--drop-notify]` | TOML から一括反映（`OnFailure=` の有無が通知設定とずれていれば変更として書き直すが、通知設定が無いのに既存 unit に `OnFailure=` があるときは `--drop-notify` を付けない限り書き込み前にエラーで止まる（`--dry-run` は警告のみ）。再起動は不要） |
 | `sdtab doctor` | 健全性チェック（linger / unit_dir / systemctl / config / failed 状態ユニット） |
 | `sdtab completions {bash\|zsh\|fish}` | シェル補完スクリプト出力（ユニット名は動的補完） |
 
@@ -83,6 +83,7 @@ systemd timer と常駐サービスを crontab のように簡単に管理する
 - テンプレートユニット `sdtab-notify@.service` が生成される
 - 以降追加するユニットに自動で `OnFailure=` が設定される
 - `--no-notify` で個別に無効化可能
+- 通知設定が無いのに既存 unit に `OnFailure=` がある場合、`apply` は `--drop-notify` を付けない限り書き込み・systemctl 呼び出し前にエラーで止まる（`--dry-run` は警告のみで終了コード 0、`no_notify = true` の unit は対象外）
 
 ## アーキテクチャ
 
@@ -111,6 +112,8 @@ src/
 ├── doctor.rs       # sdtab doctor（健全性チェック）
 ├── completions.rs  # sdtab completions（bash/zsh/fish スクリプト生成 + 隠し __names）
 └── completions/    # 各シェル補完スクリプト本体（include_str! で埋め込み）
+tests/
+└── apply_notify.rs # apply::run をバイナリ経由（一時 HOME）で通す結合テスト
 ```
 
 ## 設計方針
@@ -127,7 +130,7 @@ src/
 
 ```bash
 cargo build
-cargo test        # cron パーサー、unit 生成、TOML シリアライズ等 146 テスト
+cargo test        # 単体テスト 158 件 + tests/apply_notify.rs の結合テスト 4 件
 cargo build --release
 cp target/release/sdtab ~/.local/bin/  # インストール
 ```

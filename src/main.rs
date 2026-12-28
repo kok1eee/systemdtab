@@ -163,6 +163,9 @@ enum Commands {
         /// Show changes without applying
         #[arg(long)]
         dry_run: bool,
+        /// Remove OnFailure= from units even when no notification is configured
+        #[arg(long)]
+        drop_notify: bool,
     },
     /// Upgrade legacy units to the current template version via drop-in overrides.
     ///
@@ -251,7 +254,8 @@ fn run() -> Result<()> {
             file,
             prune,
             dry_run,
-        } => apply::run(&file, prune, dry_run)?,
+            drop_notify,
+        } => apply::run(&file, prune, dry_run, drop_notify)?,
         Commands::Upgrade { name, dry_run } => upgrade::run(name.as_deref(), dry_run)?,
         Commands::Doctor => doctor::run()?,
         Commands::Oomd { cmd } => oomd::run(cmd)?,

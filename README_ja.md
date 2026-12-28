@@ -120,7 +120,7 @@ sdtab apply Sdtabfile.toml
 | `sdtab disable <name>` | 一時停止（ファイルは保持） |
 | `sdtab remove <name>` | 停止・無効化してユニットファイルを削除 |
 | `sdtab export [-o <file>]` | 設定を TOML でエクスポート |
-| `sdtab apply <file> [--prune] [--dry-run]` | TOML から一括適用 |
+| `sdtab apply <file> [--prune] [--dry-run] [--drop-notify]` | TOML から一括適用 |
 | `sdtab doctor` | 健全性チェック（linger / ユニットディレクトリ / systemctl / config / failed ユニット） |
 | `sdtab completions {bash\|zsh\|fish}` | シェル補完スクリプト出力（ユニット名の動的補完付き） |
 
@@ -216,6 +216,14 @@ workdir = "/home/user"
 no_notify = true
 ```
 
+既存のユニットに `OnFailure=sdtab-notify@%n.service` が付いているのに通知設定が無い場合（`slack_webhook` も `on_failure_command` も未設定。設定ファイルが削除された、別ユーザーで `sdtab apply` を実行した、など）、`sdtab apply` は通知を黙って外しません。通知が外れる対象は、`OnFailure=` があり、Sdtabfile の entry で `no_notify = true` が指定されておらず、通知設定が無いユニットです:
+
+- `sdtab apply --dry-run` は従来どおり差分と集計を表示し、加えて stderr に対象ユニット（先頭 10 本、残りは `... and N more`）、理由（`no notification is configured`）、対処方法を警告として出します。
+- `--drop-notify` を付けない通常の `sdtab apply` は、ユニットファイルを 1 つも書かず `systemctl` も呼ばずにエラーで終了します。`pending_apply` も変更しません。
+- `sdtab apply --drop-notify` はそのまま実行し、対象ユニットから `OnFailure=` を外して、外したユニット数を表示します。
+
+通知を残したい場合は、`sdtab apply` の前に `sdtab init --on-failure-command <path>`（または `sdtab init --slack-webhook <url>`）で通知を設定してください。
+
 ## エクスポート形式
 
 `sdtab export` は TOML ファイルを出力します:
@@ -241,7 +249,15 @@ rerun = "never"
 
 `sdtab apply Sdtabfile.toml` でファイルからユニットを一括作成できます。`--prune` を付けると sdtab 管理下のユニットでファイルにないものを削除します。
 
-`# sdtab:command=` メタデータが無いユニットでは、`sdtab export` はグローバル env の PATH で先頭に見つかる同名ファイルが元の絶対パスと一致するときだけ ExecStart をバイナリ名に縮めます（一致しなければ絶対パスのまま）。`sdtab apply` はユニットの `OnFailure=` 行の有無が期待値（通知設定が有効かつ `no_notify` でない）と違う場合も変更としてユニットファイルを書き直します（再起動はせず daemon-reload のみ）。
+### apply オプション
+
+| オプション | 説明 |
+|-----------|------|
+| `--prune` | ファイルに無い sdtab 管理下のユニットを削除 |
+| `--dry-run` | 適用せずに変更を表示（通知設定が無く `OnFailure=` が外れるユニットがあれば警告） |
+| `--drop-notify` | 通知設定が無いときに `OnFailure=` を外すことを許可 |
+
+`# sdtab:command=` メタデータが無いユニットでは、`sdtab export` はグローバル env の PATH で先頭に見つかる同名ファイルが元の絶対パスと一致するときだけ ExecStart をバイナリ名に縮めます（一致しなければ絶対パスのまま）。`sdtab apply` はユニットの `OnFailure=` 行の有無が期待値（通知設定が有効かつ `no_notify` でない）と違う場合も変更としてユニットファイルを書き直します（再起動はせず daemon-reload のみ）。通知設定が無い場合、既存の `OnFailure=` 行を外すには `--drop-notify` が必要です（[失敗通知](#失敗通知)参照）。
 
 ## シェル補完
 
