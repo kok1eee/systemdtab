@@ -1,5 +1,5 @@
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 
@@ -42,6 +42,8 @@ pub struct ParsedUnit {
     pub random_delay: Option<String>,
     pub env: Vec<String>,
     pub no_notify: bool,
+    /// Whether the unit file has an OnFailure= line.
+    pub has_on_failure: bool,
     /// Auto-rerun policy for failed runs ("safe" | "never").
     pub rerun: Option<String>,
     /// Env-injection tool wrapping ExecStart (e.g. "ssmm").
@@ -50,9 +52,6 @@ pub struct ParsedUnit {
     /// Defaults to 1 when `# sdtab:template_version=` is missing (pre-versioning units).
     pub template_version: u32,
 }
-
-// Note: OnFailure= line is also parsed but not stored as a separate field.
-// The on_failure state is derived from no_notify + config webhook at generation time.
 
 pub fn scan_all_units() -> Result<Vec<ParsedUnit>> {
     let unit_dir = init::unit_dir()?;
@@ -63,6 +62,7 @@ pub fn scan_all_units() -> Result<Vec<ParsedUnit>> {
     }
 
     let global_env_path = init::global_env_path().unwrap_or_default();
+    let path_dirs = init::read_env_path().unwrap_or_default();
     let mut units = Vec::new();
 
     let read_dir = fs::read_dir(dir_path)?;
@@ -102,6 +102,7 @@ pub fn scan_all_units() -> Result<Vec<ParsedUnit>> {
             &service_content,
             timer_content.as_deref(),
             &global_env_path,
+            &path_dirs,
         );
         units.push(parsed);
     }
@@ -110,11 +111,12 @@ pub fn scan_all_units() -> Result<Vec<ParsedUnit>> {
     Ok(units)
 }
 
-/// Shorten a fully-resolved command by extracting just the binary name.
-/// e.g. "/home/user/.cargo/bin/ambient-task-agent serve --port 3100"
-///    → "ambient-task-agent serve --port 3100"
+/// Shorten a fully-resolved command by extracting just the binary name, but
+/// only when the shortened name resolves back to the same absolute path via
+/// the global env PATH (first existing match). Otherwise keep the full path so
+/// `sdtab export` → `sdtab apply` does not change which binary is executed.
 /// Commands starting with "./" or "../" or bare names are returned as-is.
-fn shorten_command(command: &str) -> String {
+fn shorten_command(command: &str, path_dirs: &[PathBuf]) -> String {
     let parts: Vec<&str> = command.splitn(2, char::is_whitespace).collect();
     let binary = parts[0];
 
@@ -124,6 +126,14 @@ fn shorten_command(command: &str) -> String {
     }
 
     let short = binary.rsplit('/').next().unwrap_or(binary);
+    let first_match = path_dirs
+        .iter()
+        .map(|dir| dir.join(short))
+        .find(|candidate| candidate.exists());
+    if !matches!(first_match, Some(found) if found == Path::new(binary)) {
+        return command.to_string();
+    }
+
     if parts.len() > 1 {
         format!("{} {}", short, parts[1])
     } else {
@@ -136,6 +146,7 @@ pub fn parse_service_file(
     service_content: &str,
     timer_content: Option<&str>,
     global_env_path: &str,
+    path_dirs: &[PathBuf],
 ) -> ParsedUnit {
     let mut unit_type = UnitType::Timer;
     let mut cron_expr = None;
@@ -158,6 +169,7 @@ pub fn parse_service_file(
     let mut log_level_max = None;
     let mut env = Vec::new();
     let mut no_notify = false;
+    let mut has_on_failure = false;
     let mut rerun = None;
     let mut env_from = None;
     // Units without `# sdtab:template_version=` are pre-versioning (implicit v1).
@@ -255,6 +267,9 @@ pub fn parse_service_file(
         if let Some(val) = line.strip_prefix("LogLevelMax=") {
             log_level_max = Some(val.to_string());
         }
+        if line.starts_with("OnFailure=") {
+            has_on_failure = true;
+        }
         if let Some(val) = line.strip_prefix("Environment=") {
             env.push(val.to_string());
         }
@@ -275,7 +290,7 @@ pub fn parse_service_file(
     if let Some(orig) = original_command {
         command = orig;
     } else {
-        let short = shorten_command(&command);
+        let short = shorten_command(&command, path_dirs);
         // If description was auto-generated from the full path command, update it too
         if description == command {
             description = short.clone();
@@ -316,6 +331,7 @@ pub fn parse_service_file(
         random_delay,
         env,
         no_notify,
+        has_on_failure,
         rerun,
         template_version,
     }
@@ -324,6 +340,37 @@ pub fn parse_service_file(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            static COUNTER: AtomicUsize = AtomicUsize::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "sdtab-parse-unit-test-{}-{}",
+                std::process::id(),
+                COUNTER.fetch_add(1, Ordering::SeqCst)
+            ));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+
+        fn path(&self) -> &Path {
+            &self.0
+        }
+
+        fn touch(&self, name: &str) {
+            fs::write(self.0.join(name), "").unwrap();
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
 
     #[test]
     fn parse_timer_service_file() {
@@ -343,7 +390,8 @@ MemoryMax=512M
 CPUQuota=50%
 ";
 
-        let parsed = parse_service_file("report", service, None, "/home/user/.config/sdtab/env");
+        let parsed =
+            parse_service_file("report", service, None, "/home/user/.config/sdtab/env", &[]);
         assert!(matches!(parsed.unit_type, UnitType::Timer));
         assert_eq!(parsed.command, "uv run ./report.py");
         assert_eq!(parsed.workdir, "/home/user/project");
@@ -374,7 +422,8 @@ WorkingDirectory=/home/user/project
 ExecStartPre=/home/user/.local/bin/ssmm exec -- true
 ";
 
-        let parsed = parse_service_file("report", service, None, "/home/user/.config/sdtab/env");
+        let parsed =
+            parse_service_file("report", service, None, "/home/user/.config/sdtab/env", &[]);
         assert_eq!(parsed.exec_start_pre, Some("ssmm exec -- true".to_string()));
     }
 
@@ -395,7 +444,8 @@ WorkingDirectory=/home/user/project
 ExecStartPre=/bin/true
 ";
 
-        let parsed = parse_service_file("report", service, None, "/home/user/.config/sdtab/env");
+        let parsed =
+            parse_service_file("report", service, None, "/home/user/.config/sdtab/env", &[]);
         assert_eq!(parsed.exec_start_pre, Some("/bin/true".to_string()));
     }
 
@@ -423,7 +473,7 @@ MemoryMax=256M
 WantedBy=default.target
 ";
 
-        let parsed = parse_service_file("web", service, None, "/home/user/.config/sdtab/env");
+        let parsed = parse_service_file("web", service, None, "/home/user/.config/sdtab/env", &[]);
         assert!(matches!(parsed.unit_type, UnitType::Service));
         assert_eq!(parsed.command, "node --env-file=.env dist/index.js");
         assert_eq!(parsed.restart_policy, Some("always".to_string()));
@@ -446,7 +496,19 @@ WorkingDirectory=/home/user
 EnvironmentFile=-/home/user/.config/sdtab/env
 ";
 
-        let parsed = parse_service_file("task", service, None, "/home/user/.config/sdtab/env");
+        let dir = TempDir::new();
+        dir.touch("echo");
+        let service = service.replace(
+            "ExecStart=/usr/bin/echo hello",
+            &format!("ExecStart={}/echo hello", dir.path().display()),
+        );
+        let parsed = parse_service_file(
+            "task",
+            &service,
+            None,
+            "/home/user/.config/sdtab/env",
+            &[dir.path().to_path_buf()],
+        );
         // No sdtab:command, so falls back to ExecStart (shortened)
         assert_eq!(parsed.command, "echo hello");
     }
@@ -477,7 +539,7 @@ RandomizedDelaySec=5m
 WantedBy=timers.target
 ";
 
-        let parsed = parse_service_file("task", service, Some(timer), "");
+        let parsed = parse_service_file("task", service, Some(timer), "", &[]);
         assert_eq!(parsed.random_delay, Some("5m".to_string()));
     }
 
@@ -499,36 +561,88 @@ Environment=FOO=bar
 Environment=BAZ=qux
 ";
 
-        let parsed = parse_service_file("app", service, None, "");
+        let parsed = parse_service_file("app", service, None, "", &[]);
         assert_eq!(parsed.env, vec!["FOO=bar", "BAZ=qux"]);
     }
 
     #[test]
     fn shorten_absolute_path_command() {
+        let dir = TempDir::new();
+        dir.touch("ambient-task-agent");
+        let command = format!(
+            "{}/ambient-task-agent serve --port 3100",
+            dir.path().display()
+        );
         assert_eq!(
-            shorten_command("/home/user/.cargo/bin/ambient-task-agent serve --port 3100"),
+            shorten_command(&command, &[dir.path().to_path_buf()]),
             "ambient-task-agent serve --port 3100"
         );
     }
 
     #[test]
     fn shorten_absolute_path_no_args() {
-        assert_eq!(shorten_command("/usr/bin/echo"), "echo");
+        let dir = TempDir::new();
+        dir.touch("echo");
+        let command = format!("{}/echo", dir.path().display());
+        assert_eq!(
+            shorten_command(&command, &[dir.path().to_path_buf()]),
+            "echo"
+        );
     }
 
     #[test]
     fn shorten_relative_unchanged() {
-        assert_eq!(shorten_command("./start.sh --flag"), "./start.sh --flag");
+        assert_eq!(
+            shorten_command("./start.sh --flag", &[]),
+            "./start.sh --flag"
+        );
     }
 
     #[test]
     fn shorten_bare_command_unchanged() {
-        assert_eq!(shorten_command("node index.js"), "node index.js");
+        assert_eq!(shorten_command("node index.js", &[]), "node index.js");
+    }
+
+    #[test]
+    fn shorten_not_in_path_keeps_absolute() {
+        let dir = TempDir::new();
+        let command = format!("{}/missing-tool --flag", dir.path().display());
+        assert_eq!(
+            shorten_command(&command, &[dir.path().to_path_buf()]),
+            command
+        );
+    }
+
+    #[test]
+    fn shorten_shadowed_by_earlier_path_entry_keeps_absolute() {
+        let dir_a = TempDir::new();
+        let dir_b = TempDir::new();
+        dir_a.touch("python3");
+        dir_b.touch("python3");
+        let command = format!("{}/python3 x.py", dir_b.path().display());
+        assert_eq!(
+            shorten_command(
+                &command,
+                &[dir_a.path().to_path_buf(), dir_b.path().to_path_buf()]
+            ),
+            command
+        );
+    }
+
+    #[test]
+    fn shorten_empty_path_keeps_absolute() {
+        let dir = TempDir::new();
+        dir.touch("echo");
+        let command = format!("{}/echo", dir.path().display());
+        assert_eq!(shorten_command(&command, &[]), command);
     }
 
     #[test]
     fn parse_fallback_shortens_full_path() {
-        let service = "\
+        let dir = TempDir::new();
+        dir.touch("ambient-task-agent");
+        let service = format!(
+            "\
 # sdtab:type=service
 # sdtab:restart=always
 [Unit]
@@ -536,15 +650,65 @@ Description=[sdtab] agent: ambient-task-agent serve --port 3100
 
 [Service]
 Type=simple
-ExecStart=/home/user/.cargo/bin/ambient-task-agent serve --port 3100
+ExecStart={}/ambient-task-agent serve --port 3100
 WorkingDirectory=/home/user/project
 Restart=always
 RestartSec=5
-";
+",
+            dir.path().display()
+        );
 
         // No sdtab:command= metadata, so should shorten ExecStart
-        let parsed = parse_service_file("agent", service, None, "");
+        let parsed = parse_service_file("agent", &service, None, "", &[dir.path().to_path_buf()]);
         assert_eq!(parsed.command, "ambient-task-agent serve --port 3100");
+    }
+
+    #[test]
+    fn parse_fallback_keeps_absolute_when_not_in_path() {
+        let dir = TempDir::new();
+        let exec_start = format!("{}/cron_apistatus.sh", dir.path().display());
+        let service = format!(
+            "\
+# sdtab:type=timer
+# sdtab:cron=0 9 * * *
+[Unit]
+Description=[sdtab] apistatus: cron_apistatus.sh
+
+[Service]
+Type=oneshot
+ExecStart={}
+WorkingDirectory=/home/user
+",
+            exec_start
+        );
+
+        let parsed =
+            parse_service_file("apistatus", &service, None, "", &[dir.path().to_path_buf()]);
+        assert_eq!(parsed.command, exec_start);
+    }
+
+    #[test]
+    fn parse_metadata_command_used_even_when_shortenable() {
+        let dir = TempDir::new();
+        dir.touch("python3");
+        let service = format!(
+            "\
+# sdtab:type=timer
+# sdtab:cron=0 9 * * *
+# sdtab:command=/usr/bin/python3 x.py
+[Unit]
+Description=[sdtab] task: python3 x.py
+
+[Service]
+Type=oneshot
+ExecStart={}/python3 x.py
+WorkingDirectory=/home/user
+",
+            dir.path().display()
+        );
+
+        let parsed = parse_service_file("task", &service, None, "", &[dir.path().to_path_buf()]);
+        assert_eq!(parsed.command, "/usr/bin/python3 x.py");
     }
 
     #[test]
@@ -563,7 +727,7 @@ ExecStart=/usr/bin/echo test
 WorkingDirectory=/home/user
 ";
 
-        let parsed = parse_service_file("task", service, None, "");
+        let parsed = parse_service_file("task", service, None, "", &[]);
         assert!(parsed.no_notify);
     }
 
@@ -585,8 +749,9 @@ Restart=always
 RestartSec=5
 ";
 
-        let parsed = parse_service_file("bot", service, None, "");
+        let parsed = parse_service_file("bot", service, None, "", &[]);
         assert!(!parsed.no_notify);
+        assert!(parsed.has_on_failure);
     }
 
     #[test]
@@ -603,7 +768,7 @@ ExecStart=/usr/bin/echo test
 WorkingDirectory=/home/user
 ";
 
-        let parsed = parse_service_file("task", service, None, "");
+        let parsed = parse_service_file("task", service, None, "", &[]);
         assert_eq!(parsed.template_version, 1);
     }
 
@@ -623,7 +788,7 @@ WorkingDirectory=/home/user
 SyslogIdentifier=sdtab-task
 ";
 
-        let parsed = parse_service_file("task", service, None, "");
+        let parsed = parse_service_file("task", service, None, "", &[]);
         assert_eq!(parsed.template_version, 2);
     }
 
@@ -641,8 +806,9 @@ ExecStart=/usr/bin/echo hello
 WorkingDirectory=/home/user
 ";
 
-        let parsed = parse_service_file("task", service, None, "");
+        let parsed = parse_service_file("task", service, None, "", &[]);
         assert!(!parsed.no_notify);
+        assert!(!parsed.has_on_failure);
     }
 
     #[test]
@@ -660,7 +826,7 @@ ExecStart=/usr/bin/echo hello
 WorkingDirectory=/home/user
 ";
 
-        let parsed = parse_service_file("task", service, None, "");
+        let parsed = parse_service_file("task", service, None, "", &[]);
         assert_eq!(parsed.rerun.as_deref(), Some("safe"));
     }
 
@@ -679,7 +845,7 @@ ExecStart=/usr/bin/python bot.py
 WorkingDirectory=/home/user
 ";
 
-        let parsed = parse_service_file("bot", service, None, "");
+        let parsed = parse_service_file("bot", service, None, "", &[]);
         assert_eq!(parsed.rerun.as_deref(), Some("never"));
     }
 
@@ -697,7 +863,7 @@ ExecStart=/usr/bin/echo hello
 WorkingDirectory=/home/user
 ";
 
-        let parsed = parse_service_file("task", service, None, "");
+        let parsed = parse_service_file("task", service, None, "", &[]);
         assert!(parsed.rerun.is_none());
     }
 }

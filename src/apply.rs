@@ -57,6 +57,7 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
 
     let mut diff_entries: Vec<DiffEntry> = Vec::new();
     let mut desired_names: HashSet<String> = HashSet::new();
+    let cfg = config::load()?;
 
     // Process timers
     for (name, entry) in &sdtabfile.timers {
@@ -72,7 +73,14 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
         let status = match current_map.get(name) {
             None => DiffStatus::Added,
             Some(current) => {
-                if timer_matches(current, entry) && timer_file_ok && !pending.contains(name) {
+                if timer_matches(current, entry)
+                    && on_failure_matches(
+                        current.has_on_failure,
+                        on_failure_expected(&cfg, entry.no_notify),
+                    )
+                    && timer_file_ok
+                    && !pending.contains(name)
+                {
                     DiffStatus::Unchanged
                 } else {
                     DiffStatus::Changed
@@ -94,7 +102,13 @@ pub fn run(file: &str, prune: bool, dry_run: bool) -> Result<()> {
         let status = match current_map.get(name) {
             None => DiffStatus::Added,
             Some(current) => {
-                if service_matches(current, entry) && !pending.contains(name) {
+                if service_matches(current, entry)
+                    && on_failure_matches(
+                        current.has_on_failure,
+                        on_failure_expected(&cfg, entry.no_notify),
+                    )
+                    && !pending.contains(name)
+                {
                     DiffStatus::Unchanged
                 } else {
                     DiffStatus::Changed
@@ -346,6 +360,15 @@ fn resolve_on_failure(no_notify: bool) -> Result<Option<String>> {
     }
     let cfg = config::load()?;
     Ok(cfg.notify.on_failure_target().map(str::to_string))
+}
+
+/// Whether apply expects an `OnFailure=` line for this unit.
+fn on_failure_expected(cfg: &config::Config, no_notify: bool) -> bool {
+    !no_notify && cfg.notify.on_failure_target().is_some()
+}
+
+fn on_failure_matches(current_has: bool, expected: bool) -> bool {
+    current_has == expected
 }
 
 fn validate_rerun(value: &str) -> Result<()> {
@@ -662,6 +685,7 @@ workdir = "/home/user/app"
             random_delay: None,
             env: vec![],
             no_notify: false,
+            has_on_failure: false,
             rerun: None,
             env_from: None,
             template_version: unit::TEMPLATE_VERSION,
@@ -856,6 +880,7 @@ workdir = "/home/user/app"
             random_delay: Some("5m".to_string()),
             env: vec!["FOO=bar".to_string()],
             no_notify: true,
+            has_on_failure: false,
             rerun: Some("safe".to_string()),
             env_from: None,
             template_version: unit::TEMPLATE_VERSION,
@@ -884,6 +909,7 @@ workdir = "/home/user/app"
             random_delay: None,
             env: vec!["FOO=bar".to_string()],
             no_notify: true,
+            has_on_failure: false,
             rerun: Some("safe".to_string()),
             env_from: None,
             template_version: unit::TEMPLATE_VERSION,
@@ -1242,6 +1268,7 @@ workdir = "/home/user/app"
             &service_str,
             Some(&timer_str),
             &global_env,
+            &[],
         );
 
         // original_command is set, so parsed.command should be the original
@@ -1287,6 +1314,7 @@ workdir = "/home/user/app"
             &service_str,
             Some(&timer_str),
             &global_env,
+            &[],
         );
 
         // parsed.exec_start_pre must recover the raw value ("ssmm exec --
@@ -1301,7 +1329,8 @@ workdir = "/home/user/app"
         let service_str = unit::generate_daemon_service(&config);
         let global_env = init::global_env_path().unwrap_or_default();
 
-        let parsed = parse_unit::parse_service_file("roundtrip", &service_str, None, &global_env);
+        let parsed =
+            parse_unit::parse_service_file("roundtrip", &service_str, None, &global_env, &[]);
 
         assert_eq!(
             parsed.command, "node index.js",
@@ -1358,5 +1387,40 @@ workdir = "/home/user/app"
             ..timer_base
         };
         assert!(!timer_matches(&timer_current, &timer_desired));
+    }
+
+    fn make_notify_config(enabled: bool) -> config::Config {
+        config::Config {
+            notify: config::NotifyConfig {
+                slack_webhook: enabled
+                    .then(|| "https://hooks.slack.com/services/T/B/X".to_string()),
+                slack_mention: None,
+                on_failure_command: None,
+            },
+        }
+    }
+
+    #[test]
+    fn test_on_failure_missing_when_notify_enabled_is_changed() {
+        let cfg = make_notify_config(true);
+        assert!(!on_failure_matches(false, on_failure_expected(&cfg, false)));
+    }
+
+    #[test]
+    fn test_on_failure_missing_when_notify_disabled_matches() {
+        let cfg = make_notify_config(false);
+        assert!(on_failure_matches(false, on_failure_expected(&cfg, false)));
+    }
+
+    #[test]
+    fn test_on_failure_missing_with_no_notify_matches() {
+        let cfg = make_notify_config(true);
+        assert!(on_failure_matches(false, on_failure_expected(&cfg, true)));
+    }
+
+    #[test]
+    fn test_on_failure_present_when_notify_enabled_matches() {
+        let cfg = make_notify_config(true);
+        assert!(on_failure_matches(true, on_failure_expected(&cfg, false)));
     }
 }

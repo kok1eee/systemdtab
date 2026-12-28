@@ -152,7 +152,7 @@ sdtab status <name>
 sdtab export
 ```
 
-現在の設定を TOML 形式で出力。ファイルに保存する場合:
+現在の設定を TOML 形式で出力。`# sdtab:command=` が無いユニットの ExecStart は、グローバル env の PATH で先頭に見つかる同名ファイルが元の絶対パスと一致するときだけバイナリ名に縮める（それ以外は絶対パスのまま）。ファイルに保存する場合:
 
 ```bash
 sdtab export -o Sdtabfile.toml
@@ -169,6 +169,8 @@ sdtab apply <file> --prune    # ファイルにないユニットも削除
 差分表示の記号: `+` 追加, `~` 変更, `=` 変更なし, `-` 削除
 
 TOML の `rerun = "safe" | "never"` は失敗ユニットの自動再実行可否を表し、unit の `# sdtab:rerun=<値>` として往復する。それ以外の値は `apply` が拒否する（`--dry-run` でも拒否）。
+
+unit の `OnFailure=` 行の有無が通知設定の期待値（通知有効かつ `no_notify` でない）と違う場合も変更として書き直す（再起動はせず daemon-reload のみ、`--dry-run` でも同じ判定）。
 
 ## スケジュール式の参考
 

@@ -241,6 +241,8 @@ rerun = "never"
 
 `sdtab apply Sdtabfile.toml` でファイルからユニットを一括作成できます。`--prune` を付けると sdtab 管理下のユニットでファイルにないものを削除します。
 
+`# sdtab:command=` メタデータが無いユニットでは、`sdtab export` はグローバル env の PATH で先頭に見つかる同名ファイルが元の絶対パスと一致するときだけ ExecStart をバイナリ名に縮めます（一致しなければ絶対パスのまま）。`sdtab apply` はユニットの `OnFailure=` 行の有無が期待値（通知設定が有効かつ `no_notify` でない）と違う場合も変更としてユニットファイルを書き直します（再起動はせず daemon-reload のみ）。
+
 ## シェル補完
 
 `sdtab completions <shell>` で bash / zsh / fish 用の補完スクリプトを出力します。サブコマンド・フラグに加えて、**管理中のユニット名を動的に補完**します（`sdtab logs <TAB>`、`sdtab edit <TAB>` など）。

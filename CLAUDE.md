@@ -19,8 +19,8 @@ systemd timer と常駐サービスを crontab のように簡単に管理する
 | `sdtab enable <name>` | タイマー・サービス有効化 |
 | `sdtab disable <name>` | タイマー・サービス一時停止（ファイル保持） |
 | `sdtab remove <name>` | タイマー・サービス削除 |
-| `sdtab export [-o <file>]` | 現在の設定を TOML で出力 |
-| `sdtab apply <file> [--prune] [--dry-run]` | TOML から一括反映 |
+| `sdtab export [-o <file>]` | 現在の設定を TOML で出力（`# sdtab:command=` が無い ExecStart はグローバル env の PATH で同じ絶対パスに戻せるときだけバイナリ名に縮める） |
+| `sdtab apply <file> [--prune] [--dry-run]` | TOML から一括反映（`OnFailure=` の有無が通知設定とずれていれば変更として書き直す。再起動は不要） |
 | `sdtab doctor` | 健全性チェック（linger / unit_dir / systemctl / config / failed 状態ユニット） |
 | `sdtab completions {bash\|zsh\|fish}` | シェル補完スクリプト出力（ユニット名は動的補完） |
 

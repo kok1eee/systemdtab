@@ -18,12 +18,14 @@ pub fn run(name: &str) -> Result<()> {
 
     let service_content = fs::read_to_string(&service_path)?;
     let global_env_path = init::global_env_path().unwrap_or_default();
+    let path_dirs = init::read_env_path().unwrap_or_default();
     let timer_content = fs::read_to_string(&timer_path).ok();
     let parsed = parse_unit::parse_service_file(
         name,
         &service_content,
         timer_content.as_deref(),
         &global_env_path,
+        &path_dirs,
     );
 
     let is_timer = matches!(parsed.unit_type, parse_unit::UnitType::Timer);

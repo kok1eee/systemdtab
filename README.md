@@ -246,6 +246,8 @@ rerun = "never"
 
 Use `sdtab apply Sdtabfile.toml` to recreate all units from this file. Add `--prune` to remove sdtab-managed units not in the file.
 
+Without `# sdtab:command=` metadata, `sdtab export` shortens an absolute ExecStart to its binary name only when the first match on the global env PATH resolves back to the same absolute path. `sdtab apply` treats a mismatch between the unit's `OnFailure=` line and the expected notification setting (webhook/command enabled and `no_notify` not set) as a change and rewrites the unit file (daemon-reload only; no restart).
+
 ## Shell Completion
 
 `sdtab completions <shell>` prints a completion script for bash / zsh / fish. In addition to subcommands and flags, it provides **dynamic completion of managed unit names** (e.g. `sdtab logs <TAB>`, `sdtab edit <TAB>`).
